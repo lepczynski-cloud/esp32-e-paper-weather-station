@@ -17,11 +17,13 @@ def check():
     assert 'WiFi.reconnect()' in node and 'loadConfig()' in node
     station = (ROOT/'firmware/station/src/main.cpp').read_text()
     assert 'kHoldApMs = 2500' in station and 'showInfo' in station
+    assert 'Button buttons[] = {Button(' in station and 'explicit Button(uint8_t gpio)' in station
     ui = (ROOT/'firmware/station/src/display_ui.cpp').read_text()
     assert 'printMissingReading' in ui and 'renderInfo(' in ui
     assert 'GH CACHE' not in ui and 'LIVE' not in ui
     client = (ROOT/'firmware/station/src/node_client.cpp').read_text()
-    assert 'readings[readingCount++]' in client and 'attempt <= 3' in client
+    assert 'void appendSensor(' in client and client.count('appendSensor(shortName(') == 4
+    assert 'readings[readingCount++] = {' not in client and 'attempt <= 3' in client
     assert (ROOT/'firmware/station/data/portal.html').exists()
     assert (ROOT/'firmware/station/partitions.csv').exists()
     assert (ROOT/'web/node-setup.js').exists()

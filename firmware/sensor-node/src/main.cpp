@@ -274,7 +274,7 @@ void setup() {
   Serial.begin(115200);
   Serial.setTimeout(100);
   delay(500);
-  Serial.println("ESP32-C3 weather sensor node v4.1 (USB provisioning, no AP)");
+  Serial.println("ESP32-C3 weather sensor node v4.2 (USB provisioning, no AP)");
   loadConfig();
   dhtInside.begin();
   dhtOutside.begin();

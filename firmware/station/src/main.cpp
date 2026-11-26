@@ -26,6 +26,7 @@ bool isUpdating = false;
 
 constexpr uint32_t kHoldApMs = 2500;
 struct Button {
+  explicit Button(uint8_t gpio) : pin(gpio) {}
   uint8_t pin;
   bool stableHigh = true;
   bool rawHigh = true;
@@ -33,9 +34,10 @@ struct Button {
   uint32_t downAt = 0;
   bool holdFired = false;
 };
-Button buttons[] = {{ButtonPins::kWeather}, {ButtonPins::kGallery},
-                    {ButtonPins::kInfo}, {ButtonPins::kPrevious},
-                    {ButtonPins::kNext}};
+// Explicit constructors keep button initialization compatible with gnu++11.
+Button buttons[] = {Button(ButtonPins::kWeather), Button(ButtonPins::kGallery),
+                    Button(ButtonPins::kInfo), Button(ButtonPins::kPrevious),
+                    Button(ButtonPins::kNext)};
 
 bool connectWifi() {
   if (WiFi.status() == WL_CONNECTED) return true;
@@ -190,7 +192,7 @@ void pollButtons() {
 void setup() {
   Serial.begin(115200);
   delay(400);
-  Serial.println("ESP32-S3 E-Paper Weather Station v4.1");
+  Serial.println("ESP32-S3 E-Paper Weather Station v4.2");
   SettingsStore::begin();
   setenv("TZ", SettingsStore::settings.timezone.c_str(), 1);
   tzset();

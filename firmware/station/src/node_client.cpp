@@ -17,6 +17,17 @@ String shortName(const String& node, const String& label) {
   const size_t remaining = 13 > prefix.length() + 1 ? 13 - prefix.length() - 1 : 1;
   return prefix + " " + label.substring(0, remaining);
 }
+// Append a configured sensor slot without assigning a braced initializer to
+// Entry. The ESP32 toolchain uses gnu++11, where that assignment is not valid
+// with Entry's default member initializer.
+void appendSensor(const String& label) {
+  if (readingCount >= kMaxReadings) return;
+  Entry& slot = readings[readingCount];
+  slot.name = label;
+  slot.reading = SensorData::invalidReading();
+  ++readingCount;
+}
+
 SensorReading parse(JsonVariantConst entry) {
   SensorReading result = SensorData::invalidReading();
   if (!(entry["valid"] | false) || !(entry["fresh"] | false)) return result;
@@ -67,8 +78,8 @@ void refreshOffline() {
   for (uint8_t i = 0; i < cfg.nodeCount; ++i) {
     const NodeConfig& n = cfg.nodes[i];
     if (!n.enabled || readingCount + 2 > kMaxReadings) continue;
-    readings[readingCount++] = {shortName(n.name, n.insideLabel), SensorData::invalidReading()};
-    readings[readingCount++] = {shortName(n.name, n.outsideLabel), SensorData::invalidReading()};
+    appendSensor(shortName(n.name, n.insideLabel));
+    appendSensor(shortName(n.name, n.outsideLabel));
   }
 }
 
@@ -81,8 +92,8 @@ void refresh() {
     // Reserve both entries before attempting I/O. Never erase a configured
     // sensor's label just because this refresh failed.
     const uint8_t start = readingCount;
-    readings[readingCount++] = {shortName(node.name, node.insideLabel), SensorData::invalidReading()};
-    readings[readingCount++] = {shortName(node.name, node.outsideLabel), SensorData::invalidReading()};
+    appendSensor(shortName(node.name, node.insideLabel));
+    appendSensor(shortName(node.name, node.outsideLabel));
     if (node.ip.isEmpty()) continue;
     SensorReading inside = SensorData::invalidReading();
     SensorReading outside = SensorData::invalidReading();

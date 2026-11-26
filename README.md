@@ -9,7 +9,7 @@ remote DHT11 readings**. It also has a full-screen monochrome photo gallery.
 **Website & USB installers:** https://weather-station.lepczynski.it/  
 **Repository:** https://github.com/lepczynski-cloud/esp32-e-paper-weather-station
 
-> Status: v4.1 source package. Cloudflare must first compile and publish the
+> Status: v4.2 source package (C++11 sensor-entry build fix and Python 3.13.3). Cloudflare must first compile and publish the
 > firmwares and images. Real ESP32 hardware flashing, browser installer and
 > runtime behavior have not yet been validated on the physical boards.
 
@@ -37,6 +37,16 @@ Cloudflare configuration file in this repository. Connect the repository to
 Cloudflare Pages and use `bash scripts/build_pages.sh` as the build command,
 with `dist` as the output folder. Publishing, building and hosting are handled
 by Cloudflare, while GitHub holds the source only.
+
+The repository's `.python-version` selects **Python 3.13.3** for Cloudflare
+Pages builds. No `PYTHON_VERSION` environment variable is required in the
+Cloudflare dashboard. Use the **Pages build image v3**.
+
+**v4.2 build fix:** The ESP32 compilation uses a C++11-compatible initializer
+for configured sensor rows in `node_client.cpp` and explicit construction of
+button definitions in `main.cpp`. This fixes the Cloudflare compiler errors
+about assigning brace-enclosed initializer lists to `NodeClient::Entry`.
+
 
 ## Parts used and exact wiring
 
