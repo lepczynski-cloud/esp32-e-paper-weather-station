@@ -1,0 +1,945 @@
+<!DOCTYPE html>
+<html lang="en">
+ <head>
+  <meta charset="utf-8"/>
+  <meta content="width=device-width,initial-scale=1" name="viewport"/>
+  <meta content="#08141c" name="theme-color"/>
+  <meta content="Wojciech Lepczynski" name="author"/>
+  <meta content="ESP32 e-paper weather station with remote ESP32-C3 sensors, Wi-Fi nodes, a monochrome photo gallery and two browser firmware installers." name="description"/>
+  <meta content="website" property="og:type"/>
+  <meta content="ESP32 E-Paper Weather Station | Weather, sensors, and art" property="og:title"/>
+  <meta content="One 5.79-inch e-paper display, multiple remote sensor nodes, real weather data and a 1-bit art gallery. Open-source hardware project with browser installation." property="og:description"/>
+  <meta content="https://weather-station.lepczynski.it/" property="og:url"/>
+  <meta content="https://weather-station.lepczynski.it/assets/gallery/cyber-hacker.webp" property="og:image"/>
+  <link href="https://weather-station.lepczynski.it/" rel="canonical"/>
+  <link href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Crect width='64' height='64' rx='14' fill='%230b1a21'/%3E%3Crect x='10' y='17' width='44' height='30' rx='5' fill='%23ebf3e7'/%3E%3Cpath d='M15 40l10-12 7 7 9-10 9 15z' fill='%230c2f32'/%3E%3Ccircle cx='42' cy='26' r='4' fill='%23d2a957'/%3E%3C/svg%3E" rel="icon"/>
+  <link href="style.css" rel="stylesheet"/>
+  <title>
+   ESP32 E-Paper Weather Station | Open Source
+  </title>
+  <script src="https://unpkg.com/esp-web-tools@10/dist/web/install-button.js?module" type="module">
+  </script>
+ </head>
+ <body>
+  <div aria-hidden="true" class="ambient">
+  </div>
+  <header class="topbar">
+   <div class="wrap nav">
+    <a class="brand" href="#home">
+     <span class="brand-mark">
+      W
+      <span class="mark-dot">
+       .
+      </span>
+     </span>
+     <span>
+      E-PAPER
+      <em>
+       WEATHER
+      </em>
+     </span>
+    </a>
+    <nav aria-label="Primary" class="navlinks">
+     <a href="#features">
+      Features
+     </a>
+     <a href="#architecture">
+      How it works
+     </a>
+     <a href="#hardware">
+      Hardware
+     </a>
+     <a href="#node-setup">
+      Node setup
+     </a>
+     <a href="#gallery">
+      Art gallery
+     </a>
+     <a class="nav-install" href="#install">
+      Flash firmware
+      <span>
+       &nearrow;
+      </span>
+     </a>
+    </nav>
+    <button aria-expanded="false" aria-label="Toggle menu" class="menu-toggle" id="menuToggle">
+     ☰
+    </button>
+   </div>
+  </header>
+  <main id="home">
+   <section class="hero wrap">
+    <div class="hero-copy">
+     <p class="eyebrow">
+      <span class="pulse">
+      </span>
+      OPEN SOURCE &middot; ESP32-S3 + ESP32-C3
+     </p>
+     <h1>
+      Your weather.
+      <br/>
+      <span class="accent-text">
+       Your sensors.
+      </span>
+      <br/>
+      Your display.
+     </h1>
+     <p class="intro">
+      A tiny weather network built around a 5.79-inch black-and-white e-paper screen. Local measurements, live forecasts and a personal art gallery, without a cloud dashboard.
+     </p>
+     <div class="cta-row">
+      <a class="btn primary" href="#install">
+       Flash from your browser
+       <span>
+        &nearrow;
+       </span>
+      </a>
+      <a class="btn secondary" href="https://github.com/lepczynski-cloud/esp32-e-paper-weather-station" rel="noopener noreferrer" target="_blank">
+       Explore on GitHub &nearrow;
+      </a>
+     </div>
+     <div class="mini-metrics">
+      <span>
+       <b>
+        792 &times; 272
+       </b>
+       <small>
+        E-paper pixels
+       </small>
+      </span>
+      <span>
+       <b>
+        2 firmwares
+       </b>
+       <small>
+        One repository
+       </small>
+      </span>
+      <span>
+       <b>
+        8 nodes
+       </b>
+       <small>
+        Up to 16 remote sensors
+       </small>
+      </span>
+     </div>
+    </div>
+    <div class="hero-device">
+     <div class="visual-glow">
+     </div>
+     <div class="device-frame">
+      <div class="device-inner">
+       <div class="screen" id="heroScreen">
+        <div class="weather-screen" id="weatherPreview">
+         <div class="weather-left">
+          <div class="sun-art">
+           <span class="sun-disc">
+           </span>
+           <span class="sun-ray r1">
+           </span>
+           <span class="sun-ray r2">
+           </span>
+           <span class="sun-ray r3">
+           </span>
+           <span class="sun-ray r4">
+           </span>
+          </div>
+         </div>
+         <div class="weather-center">
+          <span class="screen-label">
+           POZNAN
+          </span>
+          <div class="screen-condition">
+           Clear sky
+          </div>
+          <div class="screen-meta">
+           1017 hPa
+          </div>
+          <div class="screen-meta">
+           EU AQI 28 / PM2.5 8
+          </div>
+          <small>
+           Updated 26.11 &middot; 18:30
+          </small>
+         </div>
+         <div class="weather-sensors">
+          <b>
+           SENSORS
+          </b>
+          <span>
+           <i>
+            LOCAL
+           </i>
+           <strong>
+            21.5&deg;C 55%
+           </strong>
+          </span>
+          <span>
+           <i>
+            GREENHOUSE IN
+           </i>
+           <strong>
+            25.2&deg;C 64%
+           </strong>
+          </span>
+          <span>
+           <i>
+            GREENHOUSE OUT
+           </i>
+           <strong>
+            17.4&deg;C 81%
+           </strong>
+          </span>
+         </div>
+         <div class="forecast-row">
+          <div>
+           <b>
+            18&deg;C
+           </b>
+           <small>
+            P10%
+           </small>
+           <em>
+            19:00
+           </em>
+          </div>
+          <div>
+           <b>
+            17&deg;C
+           </b>
+           <small>
+            P20%
+           </small>
+           <em>
+            22:00
+           </em>
+          </div>
+          <div>
+           <b>
+            15&deg;C
+           </b>
+           <small>
+            P40%
+           </small>
+           <em>
+            01:00
+           </em>
+          </div>
+          <div>
+           <b>
+            14&deg;C
+           </b>
+           <small>
+            P60%
+           </small>
+           <em>
+            04:00
+           </em>
+          </div>
+          <div>
+           <b>
+            14&deg;C
+           </b>
+           <small>
+            P45%
+           </small>
+           <em>
+            07:00
+           </em>
+          </div>
+          <div>
+           <b>
+            16&deg;C
+           </b>
+           <small>
+            P20%
+           </small>
+           <em>
+            10:00
+           </em>
+          </div>
+          <div>
+           <b>
+            19&deg;C
+           </b>
+           <small>
+            P5%
+           </small>
+           <em>
+            13:00
+           </em>
+          </div>
+          <div>
+           <b>
+            18&deg;C
+           </b>
+           <small>
+            P5%
+           </small>
+           <em>
+            16:00
+           </em>
+          </div>
+         </div>
+        </div>
+        <div class="gallery-screen" hidden="" id="galleryPreview">
+         <img alt="Dithered photo of a cyber security enthusiast on an ESP32 e-paper display" id="previewImage" src="assets/gallery/cyber-hacker.webp"/>
+        </div>
+       </div>
+      </div>
+      <div class="device-controls">
+       <button aria-label="Preview weather mode" class="hardware-key selected" id="showWeather">
+        W
+       </button>
+       <button aria-label="Preview next gallery image" class="hardware-key" id="showGallery">
+        &EmptySmallSquare;
+       </button>
+       <div aria-hidden="true" class="rotary">
+        <span>
+        </span>
+       </div>
+      </div>
+     </div>
+     <p class="device-caption">
+      Interactive interface preview &middot; not a photograph of the device
+     </p>
+     <div class="floating-label tag-one">
+      PHOTO MODE
+      <span>
+       &nearrow;
+      </span>
+     </div>
+     <div class="floating-label tag-two">
+      WIFI SENSOR NETWORK
+     </div>
+    </div>
+   </section>
+   <section class="tech-strip">
+    <div class="wrap tech-list">
+     <span>
+      ESP32-S3
+     </span>
+     <i>
+     </i>
+     <span>
+      ESP32-C3 Super Mini
+     </span>
+     <i>
+     </i>
+     <span>
+      DHT11
+     </span>
+     <i>
+     </i>
+     <span>
+      GxEPD2
+     </span>
+     <i>
+     </i>
+     <span>
+      PlatformIO
+     </span>
+     <i>
+     </i>
+     <span>
+      Open-Meteo
+     </span>
+    </div>
+   </section>
+   <section class="section wrap" id="features">
+    <div class="section-head">
+     <p class="eyebrow">
+      01 / BEYOND A FORECAST
+     </p>
+     <h2>
+      Built to show what
+      <br/>
+      <span class="accent-text">
+       really matters.
+      </span>
+     </h2>
+     <p>
+      Local sensor readings and modelled weather share the same screen. The monochrome layout stays readable even when the network doesn't.
+     </p>
+    </div>
+    <div class="feature-grid">
+     <article class="feature-card featured">
+      <span class="feature-id">
+       01 / WEATHER
+      </span>
+      <div class="feature-graphic weather-graphic">
+       <span class="big-temp">
+        21
+        <span>
+         &deg;C
+        </span>
+       </span>
+       <span class="sun-symbol">
+        ☀
+       </span>
+      </div>
+      <h3>
+       Actual weather, no API key
+      </h3>
+      <p>
+       Temperature, atmospheric pressure, eight forecast points, rain probability, EU air quality index and PM2.5 from Open-Meteo.
+      </p>
+     </article>
+     <article class="feature-card">
+      <span class="feature-id">
+       02 / LOCAL NETWORK
+      </span>
+      <div class="feature-graphic">
+       <div class="node-drawing">
+        <span class="node-chip">
+         ESP32-C3
+        </span>
+        <span class="node-lines">
+         &boxdr;&boxh;&boxh; DHT11
+         <br/>
+         &boxur;&boxh;&boxh; DHT11
+        </span>
+       </div>
+      </div>
+      <h3>
+       Grow your sensor network
+      </h3>
+      <p>
+       Up to eight individually named Wi-Fi nodes, with their own local IP addresses and two sensor labels each.
+      </p>
+     </article>
+     <article class="feature-card">
+      <span class="feature-id">
+       03 / E-PAPER
+      </span>
+      <div class="feature-graphic">
+       <span class="outlined-word">
+        1 BIT
+       </span>
+      </div>
+      <h3>
+       Gallery when you want it
+      </h3>
+      <p>
+       Ten real free-use photographs, converted to high-contrast 1-bit art. Add your own photos in the local browser settings and let them change every 30 minutes.
+      </p>
+     </article>
+     <article class="feature-card">
+      <span class="feature-id">
+       04 / YOUR RULES
+      </span>
+      <div class="feature-graphic">
+       <span class="interval">
+        60
+        <small>
+         MIN
+        </small>
+       </span>
+      </div>
+      <h3>
+       Refresh only when needed
+      </h3>
+      <p>
+       Set separate intervals for weather, sensors and gallery. The main unit can turn off Wi-Fi between refreshes to save energy.
+      </p>
+     </article>
+    </div>
+   </section>
+   <section class="architecture section" id="architecture">
+    <div class="wrap architecture-layout">
+     <div>
+      <p class="eyebrow">
+       02 / LOCAL-FIRST ARCHITECTURE
+      </p>
+      <h2>
+       One screen.
+       <br/>
+       <span class="accent-text">
+        Many places.
+       </span>
+      </h2>
+      <p>
+       The ESP32-S3 asks for new measurements. Remote nodes respond over your own Wi-Fi, with no MQTT broker or third-party IoT cloud required.
+      </p>
+      <p>
+       You can rename the nodes, set their IP addresses and decide how often the main station refreshes. Every configured sensor stays visible. If several attempts fail, the display shows a crossed-out sensor icon instead of inventing a value.
+      </p>
+      <div class="architecture-points">
+       <span>
+        &checkmark; Direct local HTTP
+       </span>
+       <span>
+        &checkmark; Static IPv4 per remote node
+       </span>
+       <span>
+        &checkmark; Offline weather cache
+       </span>
+       <span>
+        &checkmark; Per-device credentials
+       </span>
+      </div>
+     </div>
+     <div class="network-visual">
+      <div class="network-card center-node">
+       <span class="n-icon">
+        ▤
+       </span>
+       <strong>
+        MAIN STATION
+       </strong>
+       <small>
+        ESP32-S3 &middot; E-PAPER
+       </small>
+      </div>
+      <div class="network-stems">
+       <span>
+       </span>
+       <span>
+       </span>
+       <span>
+       </span>
+      </div>
+      <div class="network-row">
+       <div class="network-card">
+        <span class="n-icon">
+         ☁
+        </span>
+        <strong>
+         OPEN-METEO
+        </strong>
+        <small>
+         Forecast + air quality
+        </small>
+       </div>
+       <div class="network-card">
+        <span class="n-icon">
+         ⌁
+        </span>
+        <strong>
+         GREENHOUSE
+        </strong>
+        <small>
+         ESP32-C3 &middot; 2 sensors
+        </small>
+       </div>
+       <div class="network-card ghost">
+        <span class="n-icon">
+         ＋
+        </span>
+        <strong>
+         MORE NODES
+        </strong>
+        <small>
+         Up to 8 total
+        </small>
+       </div>
+      </div>
+      <p class="diagram-caption">
+       Diagram shows logical communication, not Wi-Fi wiring.
+      </p>
+     </div>
+    </div>
+   </section>
+   <section class="section wrap" id="hardware">
+    <div class="section-head">
+     <p class="eyebrow">
+      03 / PARTS &amp; WIRING
+     </p>
+     <h2>
+      Small parts.
+      <br/>
+      <span class="accent-text">
+       A useful system.
+      </span>
+     </h2>
+     <p>
+      No custom PCB is required. This is the exact hardware arrangement for the 5.79-inch CrowPanel and two DHT11 sensors on a remote C3.
+     </p>
+    </div>
+    <div class="parts-grid">
+     <article class="feature-card">
+      <span class="feature-id">
+       MAIN UNIT
+      </span>
+      <h3>
+       CrowPanel ESP32-S3
+      </h3>
+      <p>
+       Elecrow 5.79-inch black-and-white e-paper, 792 &times; 272, dual SSD1683, 8 MB flash + 8 MB PSRAM. Main local DHT11 data is GPIO8; power 3.3 V and GND.
+      </p>
+      <pre>EPD: SCK 12 &middot; MOSI 11 &middot; CS 45
+DC 46 &middot; RST 47 &middot; BUSY 48 &middot; PWR 7
+MENU 2 &middot; EXIT 1 &middot; ROTARY 5</pre>
+      <a href="https://www.elecrow.com/wiki/CrowPanel_ESP32_E-paper_5.79-inch_HMI_Display.html" rel="noopener noreferrer" target="_blank">
+       CrowPanel reference &nearrow;
+      </a>
+     </article>
+     <article class="feature-card">
+      <span class="feature-id">
+       REMOTE UNIT
+      </span>
+      <h3>
+       ESP32-C3 Super Mini
+      </h3>
+      <p>
+       One small C3 board with 3.3 V power and two DHT11 modules, each with its own DATA line. The node stays on mains-powered USB and answers the station over local Wi-Fi.
+      </p>
+      <pre>3V3 &boxh;&boxh; VCC on both sensors
+GND &boxh;&boxh;&boxh; GND on both sensors
+GPIO4 &boxh; DATA on DHT11 #1
+GPIO5 &boxh; DATA on DHT11 #2</pre>
+      <p>
+       For bare DHT11 sensors, use one 4.7&ndash;10 k&Omega; pull-up resistor between DATA and 3.3 V per sensor. Ready-made 3-pin modules normally include it.
+      </p>
+     </article>
+    </div>
+    <p class="gallery-foot">
+     Keep the outdoor DHT11 shaded and rain-protected in a ventilated enclosure. DHT11 is a low-cost prototype sensor, not a sealed weather instrument. Small modules may have a power LED that can be disconnected if desired.
+    </p>
+   </section>
+   <section class="section wrap gallery-section" id="gallery">
+    <div class="section-head">
+     <p class="eyebrow">
+      03 / THE OTHER SIDE OF E-PAPER
+     </p>
+     <h2>
+      Weather when you need it.
+      <br/>
+      <span class="accent-text">
+       Art when you don't.
+      </span>
+     </h2>
+     <p>
+      Ten hand-picked photographs under the Unsplash License, each converted to a high-contrast, dithered 792 &times; 272 1-bit picture for the e-paper display. Choose one to see the actual monochrome result. Photographer credits accompany every image.
+     </p>
+    </div>
+    <div class="gallery-grid" id="galleryGrid">
+    </div>
+    <p class="gallery-foot">
+     Want your own images? Open the station's local settings, upload a photo, and convert it to 1-bit directly in your browser. The gallery automatically moves to the next image at your chosen interval.
+    </p>
+    <p class="gallery-foot">
+     Images: free-use Unsplash photographs, converted to 1-bit at build time. Original photographer and photo links appear under each preview; see PHOTO_CREDITS.md in the repository.
+    </p>
+   </section>
+   <section class="section installation" id="install">
+    <div class="wrap">
+     <div class="section-head">
+      <p class="eyebrow">
+       04 / BUILD IT YOURSELF
+      </p>
+      <h2>
+       Two devices.
+       <br/>
+       <span class="accent-text">
+        Two installers.
+       </span>
+      </h2>
+      <p>
+       Plug in the correct board with USB, open this page in desktop Chrome or Edge, and choose the firmware for your hardware. Always back up your device configuration before a fresh install.
+      </p>
+     </div>
+     <div class="installer-grid">
+      <article class="installer-card">
+       <div class="installer-head">
+        <span class="device-number">
+         01
+        </span>
+        <span class="pill">
+         ESP32-S3
+        </span>
+       </div>
+       <h3>
+        Weather station
+       </h3>
+       <p>
+        For the
+        <strong>
+         CrowPanel 5.79-inch, 792&times;272 monochrome e-paper
+        </strong>
+        with button controls and an optional DHT11 on GPIO8.
+       </p>
+       <ul>
+        <li>
+         MENU: return to weather and refresh
+        </li>
+        <li>
+         EXIT: gallery / next picture
+        </li>
+        <li>
+         Rotary click: project and network info; hold 2.5 seconds: temporary setup AP
+        </li>
+       </ul>
+       <div class="install-buttons">
+        <esp-web-install-button manifest="manifest-station-factory.json">
+         <button class="btn primary" slot="activate">
+          Fresh install + 10 artworks
+         </button>
+         <span slot="unsupported">
+          Use desktop Chrome or Edge via HTTPS.
+         </span>
+         <span slot="not-allowed">
+          HTTPS required.
+         </span>
+        </esp-web-install-button>
+        <esp-web-install-button manifest="manifest-station-update.json">
+         <button class="btn secondary" slot="activate">
+          Firmware-only update
+         </button>
+        </esp-web-install-button>
+       </div>
+       <small>
+        Fresh install writes the new partition table and gallery. Firmware-only update preserves the filesystem, but only when upgrading from this partition layout.
+       </small>
+      </article>
+      <article class="installer-card">
+       <div class="installer-head">
+        <span class="device-number">
+         02
+        </span>
+        <span class="pill">
+         ESP32-C3
+        </span>
+       </div>
+       <h3>
+        Dual sensor node
+       </h3>
+       <p>
+        For the
+        <strong>
+         ESP32-C3 Super Mini
+        </strong>
+        with two separate DHT11 sensors. Flash one firmware to every additional node.
+       </p>
+       <ul>
+        <li>
+         GPIO4: first DHT11
+        </li>
+        <li>
+         GPIO5: second DHT11
+        </li>
+        <li>
+         Per-node name, address and API password
+        </li>
+       </ul>
+       <div class="install-buttons">
+        <esp-web-install-button manifest="manifest-node-factory.json">
+         <button class="btn primary" slot="activate">
+          Fresh node install
+         </button>
+         <span slot="unsupported">
+          Use desktop Chrome or Edge via HTTPS.
+         </span>
+        </esp-web-install-button>
+        <esp-web-install-button manifest="manifest-node-update.json">
+         <button class="btn secondary" slot="activate">
+          Firmware-only update
+         </button>
+        </esp-web-install-button>
+       </div>
+       <small>
+        No node configuration AP, ever. Enter each node&rsquo;s static IP and credentials below, install the firmware, then send that configuration over USB. Never reuse the same IP on two devices.
+       </small>
+      </article>
+     </div>
+     <div class="install-info">
+      <span class="info-dot">
+       i
+      </span>
+      <p>
+       <strong>
+        First boot:
+       </strong>
+       the ESP32-S3 station opens its own temporary setup Wi-Fi on first use. Later hold its rotary button for 2.5 seconds to reopen that access point for ten minutes. ESP32-C3 nodes never open an AP: provision them over USB from this website, using Web Serial. No Wi-Fi passwords are sent to this public web server.
+      </p>
+     </div>
+     <div class="build-status" id="buildStatus" role="status">
+     </div>
+    </div>
+   </section>
+   <section class="section wrap" id="node-setup">
+    <div class="section-head">
+     <p class="eyebrow">
+      05 / USB PROVISIONING
+     </p>
+     <h2>
+      Give every node
+      <br/>
+      <span class="accent-text">
+       its own identity.
+      </span>
+     </h2>
+     <p>
+      Set the greenhouse, garage or garden node&rsquo;s name, sensors, static IPv4 address and private credentials here. This runs entirely in your browser. Nothing is sent to the website operator.
+     </p>
+    </div>
+    <div class="setup-grid">
+     <div class="setup-panel">
+      <form autocomplete="off" id="nodeConfigForm">
+       <div class="setup-fields">
+        <label>
+         Node name
+         <input maxlength="24" name="nodeName" required="" value="Greenhouse"/>
+        </label>
+        <label>
+         Sensor #1 label
+         <input maxlength="24" name="insideName" required="" value="Inside"/>
+        </label>
+        <label>
+         Sensor #2 label
+         <input maxlength="24" name="outsideName" required="" value="Outside"/>
+        </label>
+        <label>
+         2.4 GHz Wi-Fi SSID
+         <input maxlength="32" name="ssid" required=""/>
+        </label>
+        <label>
+         Wi-Fi password
+         <input autocomplete="new-password" maxlength="63" name="wifiPassword" required="" type="password"/>
+        </label>
+        <label>
+         Static IPv4 address
+         <input name="ip" pattern="[0-9.]+" required="" value="192.168.100.60"/>
+        </label>
+        <label>
+         Gateway
+         <input name="gateway" pattern="[0-9.]+" required="" value="192.168.100.1"/>
+        </label>
+        <label>
+         Subnet mask
+         <input name="subnet" pattern="[0-9.]+" required="" value="255.255.255.0"/>
+        </label>
+        <label>
+         DNS
+         <input name="dns" pattern="[0-9.]+" required="" value="192.168.100.1"/>
+        </label>
+        <label>
+         API user
+         <input maxlength="20" name="apiUser" required="" value="station"/>
+        </label>
+        <label>
+         API password
+         <input autocomplete="off" maxlength="64" minlength="12" name="apiPassword" required="" type="password"/>
+        </label>
+       </div>
+       <div class="setup-actions">
+        <button class="btn secondary" id="generateApiPassword" type="button">
+         Generate strong API password
+        </button>
+        <button class="btn secondary" id="copyApiPassword" type="button">Copy API password</button>
+        <button class="btn primary" id="writeNodeConfig" type="button">
+         Write settings via USB
+        </button>
+       </div>
+      </form>
+      <p class="setup-status" id="nodeSetupStatus" role="status">
+       Prepare the fields before flashing. After installation, reconnect the device in Chrome or Edge and click &ldquo;Write settings via USB&rdquo;.
+      </p>
+     </div>
+     <div class="setup-steps">
+      <h3>
+       Three steps, no setup Wi-Fi
+      </h3>
+      <ol>
+       <li>
+        <strong>
+         Prepare
+        </strong>
+        the values above and choose a unique static IP, e.g. .60 for the greenhouse or .61 for the garage. Make sure the subnet matches your router.
+       </li>
+       <li>
+        <strong>
+         Flash
+        </strong>
+        the ESP32-C3 firmware using the installer in the section above. After flashing, release the installer&rsquo;s serial port and reset/reconnect USB if necessary.
+       </li>
+       <li>
+        <strong>
+         Write over USB
+        </strong>
+        by clicking the button. Chrome/Edge requests access to the board&rsquo;s USB serial port. Firmware saves the values in NVS and restarts.
+       </li>
+      </ol>
+      <p>
+       The node only serves authenticated
+       <code>
+        /api/v1/readings
+       </code>
+       and
+       <code>
+        /api/v1/health
+       </code>
+       on the local network. There is no configuration hotspot or remote configuration endpoint.
+      </p>
+      <p>
+       Finally, enter the
+       <strong>
+        same IP, API user and password
+       </strong>
+       in your station&rsquo;s local settings page. Open station setup by holding the rotary button for 2.5 seconds. This is not an encrypted service: use trusted WPA2/WPA3 Wi-Fi and never expose port 80 to the Internet.
+      </p>
+      <p class="subtle">
+       USB configuration is not embedded in the compiled firmware file. The web installer flashes the same firmware to every C3; the settings are sent to the connected board afterwards and remain private.
+      </p>
+     </div>
+    </div>
+   </section>
+   <section class="section wrap open-source">
+    <p class="eyebrow">
+     05 / BUILT TO SHARE
+    </p>
+    <h2>
+     Take it. Build it.
+     <br/>
+     <span class="accent-text">
+      Make it yours.
+     </span>
+    </h2>
+    <p>
+     Both firmware projects, the static website, gallery images and the website build pipeline live in one repository. Change the city, add your own nodes, or build something completely different on top.
+    </p>
+    <div class="cta-row">
+     <a class="btn primary" href="https://github.com/lepczynski-cloud/esp32-e-paper-weather-station" rel="noopener noreferrer" target="_blank">
+      View source on GitHub &nearrow;
+     </a>
+     <a class="btn secondary" href="https://lepczynski.it" rel="noopener noreferrer" target="_blank">
+      Visit my blog &nearrow;
+     </a>
+    </div>
+   </section>
+  </main>
+  <footer>
+   <div class="wrap footer-inner">
+    <div>
+     <strong>
+      ESP32 E-Paper Weather Station
+     </strong>
+     <p>
+      Made by
+      <a href="https://www.linkedin.com/in/wojciech-lepczynski/" rel="noopener noreferrer" target="_blank">
+       Wojciech Lepczynski
+      </a>
+      . Independent project; not affiliated with Elecrow.
+     </p>
+    </div>
+    <div>
+     <span>
+      Data:
+      <a href="https://open-meteo.com/" rel="noopener noreferrer" target="_blank">
+       Open-Meteo
+      </a>
+      (CC BY 4.0)
+     </span>
+     <span>
+      Gallery photography: <a href="https://github.com/lepczynski-cloud/esp32-e-paper-weather-station/blob/main/PHOTO_CREDITS.md" target="_blank" rel="noopener noreferrer">Unsplash License &amp; credits</a>
+     </span>
+    </div>
+   </div>
+  </footer>
+  <script defer="" src="app.js">
+  </script>
+  <script defer="" src="node-setup.js">
+  </script>
+ </body>
+</html>

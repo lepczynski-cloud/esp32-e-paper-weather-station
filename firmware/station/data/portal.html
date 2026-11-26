@@ -1,0 +1,72 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="robots" content="noindex,nofollow"><title>E-Paper Weather Station | Device settings</title>
+<style>
+:root{--bg:#091421;--panel:#102434;--ink:#edf7f8;--muted:#9eb9bf;--accent:#91f7ce;--stroke:#315366;color-scheme:dark}*{box-sizing:border-box}body{margin:0;font:15px/1.6 system-ui,sans-serif;background:radial-gradient(circle at 90% 0%,#193d43,#091421 44%);color:var(--ink)}main{max-width:950px;margin:auto;padding:32px 20px 90px}header{padding-bottom:20px;border-bottom:1px solid var(--stroke)}h1{margin:0;font-size:clamp(28px,5vw,44px);letter-spacing:-.05em}h2{margin:0 0 15px;font-size:21px}p,small{color:var(--muted)}.eyebrow{font:700 11px monospace;color:var(--accent);text-transform:uppercase;letter-spacing:.16em}.panel{border:1px solid var(--stroke);background:#112536d9;padding:24px;border-radius:18px;margin-top:22px}.grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:13px 18px}label{display:block;font-size:12px;font-weight:650;color:#bdd6db}input,select,button{font:inherit}input:not([type=checkbox]),select{width:100%;margin-top:6px;padding:11px 12px;border:1px solid #3c5b68;border-radius:9px;background:#091925;color:#f0fdfd}input:focus-visible,button:focus-visible{outline:3px solid var(--accent);outline-offset:3px}.check{display:flex;align-items:center;gap:10px;font-size:14px}.check input{width:17px;height:17px}.buttons{display:flex;flex-wrap:wrap;gap:12px;margin-top:15px}button{padding:10px 15px;border:1px solid var(--stroke);border-radius:10px;background:#223c4a;color:#f0f8f7;cursor:pointer;font-weight:700}button.primary{background:var(--accent);border-color:var(--accent);color:#092225}button:hover{filter:brightness(1.1)}button.danger{color:#ffbdbd;border-color:#9b5858}.node{border:1px dashed #3f6471;padding:16px;margin:12px 0;border-radius:12px}.gallery{display:grid;grid-template-columns:repeat(auto-fill,minmax(140px,1fr));gap:10px}.picture{padding:9px;border:1px solid var(--stroke);border-radius:12px;overflow:hidden}.picture small{display:block;overflow-wrap:anywhere}canvas{width:100%;max-width:792px;background:#fff;border-radius:12px;image-rendering:auto}.note{border-left:3px solid var(--accent);padding-left:12px;color:#acc9c9}#message{font-weight:700;color:var(--accent)}@media(max-width:650px){.grid{grid-template-columns:1fr}.panel{padding:17px}}
+</style></head><body><main><header><p class="eyebrow">Local device management</p><h1>Weather station settings</h1><p>These settings are stored on the ESP32-S3. This page is served by your device, not by a cloud service. Configuration is accessible for ten minutes after holding the rotary button for 2.5 seconds. A short press shows device information on the e-paper display.</p><p id="identity" class="eyebrow"></p></header>
+<section class="panel"><h2>Weather &amp; Wi-Fi</h2><div class="grid">
+<label>2.4 GHz Wi-Fi SSID<input id="ssid" maxlength="32" autocomplete="off"></label>
+<label>Wi-Fi password<input id="wifiPassword" type="password" maxlength="63" placeholder="Leave blank to keep current password"></label>
+<label>City<input id="city" maxlength="30"></label>
+<label>Time zone (POSIX TZ)<input id="timezone" maxlength="72" placeholder="CET-1CEST,M3.5.0,M10.5.0/3"></label>
+<label>Latitude<input id="latitude" type="number" min="-90" max="90" step="0.00001"></label>
+<label>Longitude<input id="longitude" type="number" min="-180" max="180" step="0.00001"></label></div><div class="buttons"><button id="findCity">Find city coordinates online</button></div><p>Open-Meteo supplies weather and air quality without an API key for eligible non-commercial use. Forecast and sensor refresh intervals are independent.</p>
+<div class="grid"><label>Weather refresh (minutes, 15 to 1440)<input id="weatherMinutes" type="number" min="15" max="1440"></label><label>Sensor refresh (minutes, 5 to 1440)<input id="sensorMinutes" type="number" min="5" max="1440"></label><label>Gallery auto-next (minutes, 5 to 1440)<input id="galleryMinutes" type="number" min="5" max="1440"></label><label>New admin password (12+ chars)<input id="adminPassword" type="password" placeholder="Leave blank to keep current password"></label></div><div class="buttons"><label class="check"><input type="checkbox" id="bootGallery">Start in gallery mode after reboot</label><label class="check"><input type="checkbox" id="wifiAlwaysOn">Keep Wi-Fi on between updates</label></div></section>
+<section class="panel"><h2>Remote sensor nodes</h2><p>Add up to eight ESP32-C3 nodes, each with two independent sensor names. Provision each ESP32-C3 by USB on the public project site. The nodes never start an access point or DHCP. The IP here must match the static IP flashed into the node. Only private LAN IPv4 addresses are allowed.</p><div id="nodes"></div><button id="addNode">+ Add sensor node</button></section>
+<section class="panel"><h2>Photo gallery</h2><p>Images are cropped and dithered with Floyd-Steinberg error diffusion in your browser to 792 &times; 272 pixels, 1-bit monochrome. The ESP32 stores only compact bitmaps. You can add or remove photos while the settings window is open.</p><div id="pictures" class="gallery"></div><div class="grid" style="margin-top:18px"><label>Image file (JPG, PNG, WebP)<input type="file" id="photo" accept="image/png,image/jpeg,image/webp"></label><label>Gallery name (letters, numbers, - and _)<input id="photoName" pattern="[A-Za-z0-9_-]+" maxlength="30" placeholder="my-landscape"></label></div><p><label>Black/white threshold <input type="range" min="40" max="220" value="127" id="threshold"> <span id="thresholdValue">127</span></label></p><canvas id="preview" width="792" height="272" aria-label="Monochrome image preview"></canvas><div class="buttons"><button id="convert">Preview conversion</button><button class="primary" id="upload">Upload to device</button></div></section>
+<section class="panel"><h2>Save configuration</h2><p class="note">Changing Wi-Fi settings restarts the device. HTTP Basic authentication protects local settings, but the connection is not encrypted. Keep the device on a trusted LAN and never forward its port to the Internet.</p><div class="buttons"><button class="primary" id="save">Save settings &amp; restart</button></div><p id="message" role="status"></p></section></main>
+<script>
+'use strict';
+const $=s=>document.querySelector(s),nodes=$('#nodes'),message=$('#message');let images=[],lastBitmap=null;
+const fields=['ssid','city','timezone','latitude','longitude','weatherMinutes','sensorMinutes','galleryMinutes'];
+async function api(path,options={}){let r=await fetch(path,{cache:'no-store',...options});let data=await r.json().catch(()=>({}));if(!r.ok)throw Error(data.error||`HTTP ${r.status}`);return data}
+function field(label,name,value='',placeholder=''){let wrap=document.createElement('label');wrap.textContent=label;let el=document.createElement('input');el.name=name;el.value=value;el.placeholder=placeholder;el.maxLength=64;wrap.append(el);return wrap}
+function addNode(data={}){if(nodes.children.length>=8){message.textContent='Maximum eight nodes';return}const item=document.createElement('div');item.className='node';const grid=document.createElement('div');grid.className='grid';for(const [label,name,def] of [['Node name','name','Greenhouse'],['Private IPv4','ip','192.168.100.60'],['API user','user','station'],['API password','password',''],['Sensor 1 label','insideLabel','Inside'],['Sensor 2 label','outsideLabel','Outside']]){const el=field(label,name,data[name]??def,name==='password'?'Leave blank to keep existing':'');if(name==='password')el.querySelector('input').type='password';grid.append(el)}item.append(grid);let check=document.createElement('label');check.className='check';const enabled=document.createElement('input');enabled.type='checkbox';enabled.name='enabled';enabled.checked=data.enabled!==false;check.append(enabled,' Enabled');item.append(check);let del=document.createElement('button');del.textContent='Remove node';del.className='danger';del.type='button';del.onclick=()=>item.remove();item.append(del);nodes.append(item)}
+async function load(){const c=await api('/api/config');fields.forEach(k=>{if($("#"+k))$("#"+k).value=c[k]??''});$('#bootGallery').checked=!!c.bootGallery;$('#wifiAlwaysOn').checked=!!c.wifiAlwaysOn;$('#identity').textContent='Device '+c.device+' | IP '+c.ip;nodes.replaceChildren();(c.nodes||[]).forEach(addNode);await listImages()}
+function collect(){const d={};fields.forEach(k=>d[k]=['latitude','longitude'].includes(k)?Number($('#'+k).value):['weatherMinutes','sensorMinutes','galleryMinutes'].includes(k)?Number($('#'+k).value):$('#'+k).value);d.wifiPassword=$('#wifiPassword').value;d.adminPassword=$('#adminPassword').value;d.bootGallery=$('#bootGallery').checked;d.wifiAlwaysOn=$('#wifiAlwaysOn').checked;d.nodes=[...nodes.children].map(row=>{const obj={};row.querySelectorAll('input').forEach(el=>obj[el.name]=el.type==='checkbox'?el.checked:el.value);return obj});return d}
+$('#addNode').onclick=()=>addNode();$('#save').onclick=async()=>{message.textContent='Saving...';try{await api('/api/config',{method:'POST',headers:{'Content-Type':'application/json','X-Weather-Config':'1'},body:JSON.stringify(collect())});message.textContent='Saved. The device is restarting. Reconnect to its new address.'}catch(e){message.textContent=e.message}};
+$('#findCity').onclick=async()=>{try{const name=$('#city').value.trim();if(!name)throw Error('Enter a city');const r=await fetch('https://geocoding-api.open-meteo.com/v1/search?count=1&name='+encodeURIComponent(name));const d=await r.json();if(!d.results?.length)throw Error('City not found');$('#latitude').value=d.results[0].latitude;$('#longitude').value=d.results[0].longitude;message.textContent='Coordinates updated'}catch(e){message.textContent=e.message}};
+async function listImages(){const d=await api('/api/images');images=d.images||[];const wrap=$('#pictures');wrap.replaceChildren();for(const name of images){const box=document.createElement('div');box.className='picture';const text=document.createElement('small');text.textContent=name;const del=document.createElement('button');del.className='danger';del.textContent='Delete';del.onclick=async()=>{if(!confirm('Delete '+name+'?'))return;try{await api('/api/images/delete',{method:'POST',headers:{'Content-Type':'application/json','X-Weather-Config':'1'},body:JSON.stringify({name})});listImages()}catch(e){message.textContent=e.message}};box.append(text,del);wrap.append(box)}}
+function photoToBitmap(){
+ return new Promise((resolve,reject)=>{
+  const file=$('#photo').files[0];
+  if(!file)return reject(Error('Choose an image first'));
+  if(file.size>12*1024*1024)return reject(Error('Image must be under 12 MB'));
+  const url=URL.createObjectURL(file),img=new Image();
+  img.onload=()=>{
+   URL.revokeObjectURL(url);
+   const canvas=$('#preview'),ctx=canvas.getContext('2d',{willReadFrequently:true});
+   ctx.fillStyle='white';ctx.fillRect(0,0,792,272);
+   // Fill rather than letterbox: crop the image, preserving aspect ratio.
+   const ratio=Math.max(792/img.width,272/img.height),w=img.width*ratio,h=img.height*ratio;
+   ctx.drawImage(img,(792-w)/2,(272-h)/2,w,h);
+   const pixels=ctx.getImageData(0,0,792,272),count=792*272,gray=new Float32Array(count);
+   for(let i=0;i<count;i++){
+    const p=i*4,v=.299*pixels.data[p]+.587*pixels.data[p+1]+.114*pixels.data[p+2];
+    gray[i]=v;
+   }
+   const threshold=Number($('#threshold').value);
+   const bytes=new Uint8Array(8+26928);bytes.set([69,80,68,49,24,3,16,1]);
+   // Floyd-Steinberg error diffusion preserves photo texture on 1-bit EPD.
+   for(let y=0;y<272;y++)for(let x=0;x<792;x++){
+    const i=y*792+x,p=i*4;
+    const original=Math.max(0,Math.min(255,gray[i]));
+    const black=original<threshold,output=black?0:255,err=original-output;
+    pixels.data[p]=pixels.data[p+1]=pixels.data[p+2]=output;
+    if(black)bytes[8+y*99+(x>>3)]|=1<<(7-(x&7));
+    if(x+1<792)gray[i+1]+=err*7/16;
+    if(y+1<272){
+     if(x>0)gray[i+792-1]+=err*3/16;
+     gray[i+792]+=err*5/16;
+     if(x+1<792)gray[i+792+1]+=err/16;
+    }
+   }
+   ctx.putImageData(pixels,0,0);lastBitmap=bytes;resolve(bytes);
+  };
+  img.onerror=()=>{URL.revokeObjectURL(url);reject(Error('Cannot open image'))};img.src=url;
+ });
+}
+$('#threshold').oninput=()=>$('#thresholdValue').textContent=$('#threshold').value;
+$('#convert').onclick=()=>photoToBitmap().catch(e=>message.textContent=e.message);
+$('#upload').onclick=async()=>{try{const name=$('#photoName').value.trim();if(!/^[A-Za-z0-9_-]{1,30}$/.test(name))throw Error('Invalid image name');if(images.length>=30)throw Error('Gallery is full');const bytes=await photoToBitmap();const form=new FormData();form.append('file',new Blob([bytes],{type:'application/octet-stream'}),name+'.epd');message.textContent='Uploading...';await api('/api/images/upload?name='+encodeURIComponent(name),{method:'POST',headers:{'X-Weather-Config':'1'},body:form});message.textContent='Image uploaded';await listImages()}catch(e){message.textContent=e.message}};
+load().catch(e=>message.textContent='Unable to load settings: '+e.message);
+</script></body></html>

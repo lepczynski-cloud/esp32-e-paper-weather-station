@@ -1,0 +1,22 @@
+.pio/
+**/.pio/
+.idea/
+.vscode/
+.DS_Store
+__MACOSX/
+*.log
+.env
+*.bak
+*secrets.h
+web/firmware/
+dist/
+!**/secrets.example.h
+
+__pycache__/
+*.py[cod]
+.venv/
+
+# Generated from credited free-use photographs during Cloudflare builds.
+/firmware/station/data/gallery/
+/web/assets/gallery/
+/web/gallery.json

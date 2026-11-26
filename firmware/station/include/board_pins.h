@@ -1,0 +1,28 @@
+// SPDX-License-Identifier: GPL-3.0-only
+#pragma once
+
+#include <stdint.h>
+
+namespace BoardPins {
+
+// Elecrow CrowPanel 5.79-inch black/white e-paper board.
+constexpr int8_t kEpdSck = 12;
+constexpr int8_t kEpdMosi = 11;
+constexpr int8_t kEpdCs = 45;
+constexpr int8_t kEpdDc = 46;
+constexpr int8_t kEpdReset = 47;
+constexpr int8_t kEpdBusy = 48;
+constexpr int8_t kEpdPower = 7;
+
+// External DHT11 data line.
+constexpr int8_t kDhtData = 8;
+
+}  // namespace BoardPins
+
+namespace ButtonPins {
+constexpr int8_t kWeather = 2;  // MENU (active low)
+constexpr int8_t kGallery = 1;  // EXIT (active low)
+constexpr int8_t kInfo = 5;     // Rotary press (short: info, hold: AP)
+constexpr int8_t kPrevious = 4; // Rotary down
+constexpr int8_t kNext = 6;     // Rotary up
+}
