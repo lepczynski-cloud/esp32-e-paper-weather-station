@@ -22,7 +22,7 @@ uint32_t nextSensors = 0;
 uint32_t nextPhoto = 0;
 uint32_t nextWifiAttempt = 0;
 
-constexpr uint32_t kHoldApMs = 2500;
+constexpr uint32_t kPhysicalUnlockMs = 3000;
 constexpr uint32_t kDebounceMs = 55;
 
 struct Button {
@@ -39,6 +39,10 @@ Button buttons[] = {
     Button(ButtonPins::kWeather), Button(ButtonPins::kGallery),
     Button(ButtonPins::kInfo), Button(ButtonPins::kPrevious),
     Button(ButtonPins::kNext)};
+
+bool comboTouched = false;
+bool comboUnlocked = false;
+uint32_t comboStartedAt = 0;
 
 bool connectWifi(const bool showFallbackScreen = false) {
   if (SettingsStore::settings.ssid.isEmpty()) {
@@ -274,9 +278,9 @@ void onButtonPress(const int index) {
 }
 
 void pollButtons() {
+  const uint32_t now = millis();
   for (int index = 0; index < 5; ++index) {
     Button& button = buttons[index];
-    const uint32_t now = millis();
     const bool high = digitalRead(button.pin) == HIGH;
 
     if (high != button.rawHigh) {
@@ -291,19 +295,38 @@ void pollButtons() {
       if (!high) {
         button.downAt = now;
         button.holdFired = false;
-        if (index != 2) onButtonPress(index);
-      } else if (index == 2 && !button.holdFired) {
-        onButtonPress(index);
+        // Rotary direction contacts are short pulses, so handle them on press.
+        if (index >= 3) onButtonPress(index);
+      } else if (index <= 2 && !button.holdFired) {
+        // MENU and EXIT are handled on release so a simultaneous hold can be
+        // reserved for physical administration without first changing modes.
+        if (index == 2 || !comboTouched) onButtonPress(index);
       }
     }
+  }
 
-    if (index == 2 && !button.stableHigh && !button.holdFired &&
-        now - button.downAt >= kHoldApMs) {
-      button.holdFired = true;
+  const bool bothDown = !buttons[0].stableHigh && !buttons[1].stableHigh;
+  if (bothDown) {
+    if (!comboTouched) {
+      comboTouched = true;
+      comboUnlocked = false;
+      comboStartedAt = now;
+    }
+    if (!comboUnlocked && now - comboStartedAt >= kPhysicalUnlockMs) {
+      comboUnlocked = true;
+      buttons[0].holdFired = true;
+      buttons[1].holdFired = true;
       RuntimeState::infoMode = true;
       Portal::enableWindow();
       if (!Portal::active()) showInfo();
+      Serial.println(
+          "Physical administration unlocked: MENU + EXIT held for 3 seconds");
     }
+  } else if (comboTouched && buttons[0].stableHigh &&
+             buttons[1].stableHigh) {
+    comboTouched = false;
+    comboUnlocked = false;
+    comboStartedAt = 0;
   }
 }
 

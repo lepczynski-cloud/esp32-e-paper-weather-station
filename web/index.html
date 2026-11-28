@@ -668,7 +668,7 @@ GPIO5 &boxh; DATA on DHT11 #2</pre>
          EXIT: gallery / next picture
         </li>
         <li>
-         Rotary click: project and network info; hold 2.5 seconds: unlock settings, or fallback AP when offline
+         Rotary click: project and network info; hold MENU + EXIT together for 3 seconds to unlock administration
         </li>
        </ul>
        <div class="install-buttons">
@@ -751,7 +751,7 @@ GPIO5 &boxh; DATA on DHT11 #2</pre>
        <strong>
         First boot:
        </strong>
-       the ESP32-S3 displays a generated fallback-AP password and a different web-admin password. After it joins home Wi-Fi, the responsive panel remains available by IP and its unique .local hostname. The fallback hotspot is used only for initial setup or failed Wi-Fi. On a working LAN, a 2.5-second rotary hold unlocks sensitive settings for ten minutes without creating another AP. ESP32-C3 nodes are provisioned over USB; no Wi-Fi passwords are sent to this public web server.
+       the ESP32-S3 displays a per-device eight-digit fallback-AP PIN. The initial web-admin password is admin and must be changed during setup. After it joins home Wi-Fi, the responsive panel remains available by IP and its unique .local hostname. The fallback hotspot is used only for initial setup or failed Wi-Fi. On a working LAN, holding MENU and EXIT together for three seconds unlocks sensitive settings for ten minutes without creating another AP. ESP32-C3 nodes are provisioned over USB; no Wi-Fi passwords are sent to this public web server.
       </p>
      </div>
      <div class="build-status" id="buildStatus" role="status">
@@ -788,16 +788,17 @@ GPIO5 &boxh; DATA on DHT11 #2</pre>
         <esp-web-install-button manifest="manifest-node-factory.json"><button class="btn secondary" slot="activate">1. Flash fresh node firmware</button><span slot="unsupported">Use desktop Chrome or Edge over HTTPS.</span></esp-web-install-button>
         <button class="btn primary" id="writeNodeConfig" type="button">2. Write settings and download pairing profile</button>
         <button class="btn secondary" id="verifyNodeConfig" type="button">3. Verify node over USB</button>
+        <button class="btn secondary" disabled id="downloadNodeProfile" type="button">Download pairing profile again</button>
        </div>
       </form>
-      <p class="setup-status" id="nodeSetupStatus" role="status">Fill in the form before flashing. After installation, select the ESP32-C3 USB port once more and write the settings. A small <code>.node.json</code> pairing profile will download automatically.</p>
+      <p class="setup-status" id="nodeSetupStatus" role="status">Fill in the form before flashing. After installation, close any Serial Monitor, select the ESP32-C3 USB port again and write the settings. The configurator identifies the weather-node firmware, retries the same port twice and starts a <code>.node.json</code> download. The pairing secret and labels stay in this browser tab, and a manual download button remains available after a successful configuration or verification.</p>
      </div>
      <div class="setup-steps">
       <h3>What happens</h3>
       <ol>
        <li><strong>Flash</strong> the common ESP32-C3 firmware. It contains no home Wi-Fi password and never creates a setup hotspot.</li>
-       <li><strong>Configure by USB.</strong> The browser sends the values directly to the connected board. The node validates them, writes NVS and returns a positive acknowledgement.</li>
-       <li><strong>Import the downloaded profile</strong> in the weather station Settings tab. It contains the node ID, hostname, labels and a unique HMAC secret, but never the home Wi-Fi password.</li>
+       <li><strong>Configure by USB.</strong> Close any Serial Monitor first. The browser identifies the weather-node protocol, sends the values directly to the board, automatically reopens the same port once if startup is delayed, and accepts success only after the node confirms the NVS write.</li>
+       <li><strong>Import the downloaded profile</strong> in the weather station Settings tab. If the automatic download is blocked, use <em>Download pairing profile again</em>. The file contains the node ID, hostname, labels and a unique HMAC secret, but never the home Wi-Fi password.</li>
        <li><strong>Verify.</strong> The USB status check reports whether configuration exists, Wi-Fi connected, an IP was assigned and each DHT11 has produced a fresh sample.</li>
       </ol>
       <p>The node measures both DHT11 sensors in the background and serves the cached result immediately. Requests from the station are authenticated with HMAC-SHA256; the secret itself is not transmitted over Wi-Fi.</p>

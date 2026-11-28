@@ -22,7 +22,7 @@ def execute(arguments):
     subprocess.run(list(map(str,arguments)),check=True)
 
 
-def bundle(name, build, chip, flash_size, fs=None, version='4.4.0', python=sys.executable):
+def bundle(name, build, chip, flash_size, fs=None, version='4.5.0', python=sys.executable):
     boot=build/'bootloader.bin'
     part=build/'partitions.bin'
     app=build/'firmware.bin'
@@ -61,7 +61,7 @@ def bundle(name, build, chip, flash_size, fs=None, version='4.4.0', python=sys.e
     merged.unlink()
     for mode,source,offset in [('factory',factory,0),('update',update,0x10000)]:
         manifest={
-            'name':f'E-Paper Weather {"Station" if name=="station" else "Sensor Node"} {version}',
+            'name':f'E-Paper Weather {"Station" if name=="station" else "Sensor Node"}',
             'version':version,
             'new_install_prompt_erase':mode=='factory',
             'builds':[{'chipFamily':'ESP32-S3' if name=='station' else 'ESP32-C3',

@@ -42,4 +42,5 @@ bool applyJson(JsonVariantConst src, String& error);
 String deviceId();
 String setupSSID();
 String hostname();
+bool adminPasswordIsDefault();
 }  // namespace SettingsStore

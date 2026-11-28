@@ -21,8 +21,8 @@
 </section>
 
 <section class="view" id="settings">
-<div class="panel"><h2>Administrator access</h2><p class="muted">The dashboard is read-only. Settings and display actions require the separate WEB PASS shown on the station setup screen.</p><div class="auth"><label class="field">WEB PASS<input id="adminLogin" type="password" autocomplete="current-password" placeholder="Administrator password"></label><button class="btn primary" id="unlock">Unlock administration</button></div><p id="authState" class="note">Administration is locked in this browser session.</p><p id="adminWindowState" class="note warning">Network and node changes require a 2.5-second rotary hold.</p></div>
-<div id="settingsContent" class="hidden"><div class="panel" style="margin-top:16px"><h2>Network and weather</h2><div class="form-grid"><label class="field">Home Wi-Fi SSID<input id="ssid" maxlength="32"></label><label class="field">New Wi-Fi password<input id="wifiPassword" type="password" maxlength="63" placeholder="Leave blank to keep current"></label><label class="field">City<input id="city" maxlength="30"></label><label class="field">Timezone<input id="timezone" maxlength="72"></label><label class="field">Latitude<input id="latitude" type="number" step="0.0001"></label><label class="field">Longitude<input id="longitude" type="number" step="0.0001"></label><label class="field">Weather update, minutes<input id="weatherMinutes" type="number" min="10" max="1440"></label><label class="field">Sensor update, minutes<input id="sensorMinutes" type="number" min="1" max="1440"></label><label class="field">Gallery auto-next, minutes<input id="galleryMinutes" type="number" min="5" max="1440"></label><label class="field">New fallback AP password<input id="apPassword" type="password" minlength="12" maxlength="63" placeholder="Leave blank to keep current"></label><label class="field">New WEB PASS<input id="adminPassword" type="password" minlength="12" maxlength="64" placeholder="Leave blank to keep current"></label></div><div class="actions"><button class="btn" id="findCity">Find city coordinates</button><label class="check"><input type="checkbox" id="bootGallery">Start in gallery mode</label></div><p class="note">The station stays connected to home Wi-Fi using modem sleep. Hold the rotary button for 2.5 seconds to unlock network and node changes for 10 minutes. If home Wi-Fi is unavailable, the same action opens the fallback AP.</p></div>
+<div class="panel"><h2>Administrator access</h2><p class="muted">The dashboard is always read-only. For a fresh installation the initial WEB PASS is <code>admin</code>. Change it during setup. If the password is forgotten, hold MENU and EXIT together for three seconds and use physical unlock below.</p><div class="auth"><label class="field">WEB PASS<input id="adminLogin" type="password" autocomplete="current-password" placeholder="Administrator password"></label><button class="btn primary" id="unlock">Unlock with password</button></div><div class="actions"><button class="btn" id="physicalUnlock" type="button">Use physical unlock</button><button class="btn" id="lockAdmin" type="button">Lock this browser</button></div><p id="passwordWarning" class="note warning hidden">The default administrator password is still active. Sensitive writes require physical confirmation until you replace it.</p><p id="authState" class="note">Administration is locked in this browser session.</p><p id="adminWindowState" class="note warning">Hold MENU and EXIT together for three seconds before saving network or node settings.</p></div>
+<div id="settingsContent" class="hidden"><div class="panel" style="margin-top:16px"><h2>Network and weather</h2><div class="form-grid"><label class="field">Home Wi-Fi SSID<input id="ssid" maxlength="32"></label><label class="field">New Wi-Fi password<input id="wifiPassword" type="password" maxlength="63" placeholder="Leave blank to keep current"></label><label class="field">City<input id="city" maxlength="30"></label><label class="field">Timezone<input id="timezone" maxlength="72"></label><label class="field">Latitude<input id="latitude" type="number" step="0.0001"></label><label class="field">Longitude<input id="longitude" type="number" step="0.0001"></label><label class="field">Weather update, minutes<input id="weatherMinutes" type="number" min="10" max="1440"></label><label class="field">Sensor update, minutes<input id="sensorMinutes" type="number" min="1" max="1440"></label><label class="field">Gallery auto-next, minutes<input id="galleryMinutes" type="number" min="5" max="1440"></label><label class="field">New fallback AP password<input id="apPassword" type="password" minlength="8" maxlength="63" placeholder="Leave blank to keep current"></label><label class="field">New WEB PASS<input id="adminPassword" type="password" minlength="8" maxlength="64" placeholder="Leave blank to keep current"></label></div><div class="actions"><button class="btn" id="findCity">Find city coordinates</button><label class="check"><input type="checkbox" id="bootGallery">Start in gallery mode</label></div><p class="note">The station stays connected to home Wi-Fi using modem sleep. Hold MENU and EXIT together for three seconds to unlock network and node changes for 10 minutes. If home Wi-Fi is unavailable, the station automatically opens the fallback AP.</p></div>
 <div class="panel" style="margin-top:16px"><div class="node-head"><div><h2>Remote sensor nodes</h2><p class="muted">Import the profile downloaded after configuring an ESP32-C3. Importing the profile pairs the node without copying a secret by hand.</p></div><button class="btn" id="addNode">Add manually</button></div><div class="form-grid"><label class="field">Import node profile (.node.json)<input id="nodeProfile" type="file" accept="application/json,.json,.node.json"></label><div><button class="btn primary" id="importNode" type="button">Import profile</button></div></div><div id="nodes"></div></div>
 <div class="panel" style="margin-top:16px"><button class="btn primary" id="save">Save settings and restart</button></div></div>
 </section>
@@ -37,52 +37,624 @@
 <div class="message" id="message" role="status"></div>
 <script>
 'use strict';
-const $=selector=>document.querySelector(selector),$$=selector=>[...document.querySelectorAll(selector)];
-let statusTimer=null,configLoaded=false,images=[],lastBitmap=null,adminToken=sessionStorage.getItem('weatherAdminToken')||'';
-const notify=(text,error=false)=>{const box=$('#message');box.textContent=text;box.classList.toggle('error',error);box.classList.add('show');clearTimeout(box._timer);box._timer=setTimeout(()=>box.classList.remove('show'),4200)};
-function basicToken(user,password){const bytes=new TextEncoder().encode(user+':'+password);let binary='';bytes.forEach(value=>binary+=String.fromCharCode(value));return btoa(binary)}function adminHeaders(){return adminToken?{Authorization:'Basic '+adminToken}:{}}
-async function api(path,options={},admin=false){const headers={...(options.headers||{}),...(admin?adminHeaders():{})};const response=await fetch(path,{cache:'no-store',...options,headers});const data=await response.json().catch(()=>({}));if(response.status===401){adminToken='';sessionStorage.removeItem('weatherAdminToken');throw Error('Administrator password required or incorrect')}if(!response.ok)throw Error(data.error||`HTTP ${response.status}`);return data}
-function writeOptions(data,admin=true){return{method:'POST',headers:{'Content-Type':'application/json','X-Weather-Config':'1',...(admin?adminHeaders():{})},body:JSON.stringify(data)}}
-function switchTab(name){$$('.tab').forEach(button=>button.classList.toggle('active',button.dataset.tab===name));$$('.view').forEach(view=>view.classList.toggle('active',view.id===name));if(name==='settings'&&adminToken&&!configLoaded)loadConfig().catch(error=>lockAdmin(error.message));if(name==='gallery')listImages().catch(error=>notify(error.message,true))}
-$$('.tab').forEach(button=>button.onclick=()=>switchTab(button.dataset.tab));
-function formatTime(epoch){if(!epoch)return'--';return new Date(epoch*1000).toLocaleString()}
-function weatherIcon(kind){return({clear:'SUN',clouds:'CLOUD',rain:'RAIN',snow:'SNOW',mist:'MIST',thunderstorm:'STORM'})[kind]||'--'}
-function formatReading(reading){return reading.valid?`${reading.temperatureC.toFixed(1)} C  ${Math.round(reading.humidityPercent)}%`:'--'}
-function stateLabel(state){return({ok:'OK',partial:'ONE SENSOR MISSING','sensors-unavailable':'NO SENSOR DATA','pairing-required':'PAIR AGAIN','name-not-resolved':'NAME NOT RESOLVED','network-unreachable':'NODE OFFLINE','authentication-failed':'AUTH FAILED','invalid-secret':'INVALID SECRET','invalid-response':'INVALID RESPONSE','station-offline':'STATION OFFLINE','waiting':'WAITING'})[state]||String(state||'NO DATA').replaceAll('-',' ').toUpperCase()}
-function sensorElement(reading,compact=false){const row=document.createElement('div');row.className=(compact?'sensor-row':'reading-card')+(reading.valid?'':' missing');const name=document.createElement('span');name.textContent=reading.name||'SENSOR';const value=document.createElement('b');value.textContent=formatReading(reading);row.append(name,value);if(!compact){const detail=document.createElement('small');detail.textContent=stateLabel(reading.state)+(reading.rssi?` | ${reading.rssi} dBm`:'')+(reading.ageSeconds?` | ${reading.ageSeconds}s old`:'');row.append(detail)}return row}
-function renderStatus(status){$('#connection').classList.add('online');$('#connection span:last-child').textContent=status.stationConnected?'LAN ONLINE':(status.apActive?'FALLBACK AP':'LOCAL ONLY');$('#version').textContent=status.version||'--';$('#projectVersion').textContent='v'+(status.version||'--');$('#deviceId').textContent=status.device||'--';$('#mode').textContent=(status.mode||'--').toUpperCase();$('#ip').textContent=status.stationIp||status.apIp||'--';$('#hostname').textContent=status.hostname||'--';$('#lastUpdate').textContent=formatTime(status.weather?.updatedAt);$('#galleryState').textContent=`${(status.gallery?.index||0)+1} / ${status.gallery?.count||0}`;$('#updateState').textContent=status.updating?'Refreshing data in background...':'Idle';$('#lastError').textContent=status.lastError||'No recent errors.';const adminState=$('#adminWindowState');if(adminState){adminState.textContent=status.adminWindowActive?`Physical settings window is open${status.adminWindowSeconds?` for about ${Math.ceil(status.adminWindowSeconds/60)} more minute(s)`:''}.`:'Hold the rotary button for 2.5 seconds before saving network or node settings.';adminState.classList.toggle('warning',!status.adminWindowActive)};
-const weather=status.weather||{};$('#weatherIcon').textContent=weatherIcon(weather.kind);$('#screenCity').textContent=weather.city||'No weather data';$('#screenTemp').textContent=weather.valid&&Number.isFinite(weather.temperatureC)?`${weather.temperatureC.toFixed(1)} C`:'-- C';$('#screenMeta').textContent=weather.valid?`${weather.pressureHpa||'--'} hPa | AQI ${weather.aqiValid?weather.aqi:'--'} | ${formatTime(weather.updatedAt)}`:'Waiting for a successful online update';
-const sensorRows=[{name:'LOCAL',state:status.local?.state,...(status.local||{})},...(status.remote||[])];$('#screenSensors').replaceChildren(...sensorRows.slice(0,5).map(reading=>sensorElement(reading,true)));$('#allSensors').replaceChildren(...sensorRows.map(reading=>sensorElement(reading)));
-const forecast=(weather.forecast||[]).slice(0,8);$('#screenForecast').replaceChildren(...forecast.map(point=>{const cell=document.createElement('div');cell.innerHTML=`<b>${point.valid?Math.round(point.temperatureC)+' C':'--'}</b><span>${point.precipitationValid?'P'+point.precipitation+'%':'P--'}</span><small>${point.hour>=0?String(point.hour).padStart(2,'0')+':00':'--:--'}</small>`;return cell}));
-$('#projectLink').href=status.projectUrl||'#';$('#projectLink').textContent=status.projectUrl||'Project website';$('#repoLink').href=status.repositoryUrl||'#';$('#repoLink').textContent=status.repositoryUrl||'GitHub repository';$('#localLink').href=status.managementUrl||'#';$('#localLink').textContent=status.managementUrl||'--';$$('[data-action]').forEach(button=>button.disabled=!!status.updating)}
-async function loadStatus(){try{renderStatus(await api('/api/status'))}catch(error){$('#connection').classList.remove('online');$('#connection span:last-child').textContent='OFFLINE';notify('Status unavailable: '+error.message,true)}}
-function requireAdmin(){if(adminToken)return true;switchTab('settings');$('#adminLogin').focus();notify('Enter the WEB PASS to unlock administration',true);return false}
-async function action(name){if(!requireAdmin())return;try{const result=await api('/api/action',writeOptions({action:name}),true);notify(result.message||'Action queued');setTimeout(loadStatus,700)}catch(error){lockAdmin(error.message)}}
-$$('[data-action]').forEach(button=>button.onclick=()=>action(button.dataset.action));
-function lockAdmin(message='Administration locked'){adminToken='';sessionStorage.removeItem('weatherAdminToken');$('#settingsContent').classList.add('hidden');$('#authState').textContent=message;configLoaded=false}
-$('#unlock').onclick=async()=>{const password=$('#adminLogin').value;if(!password)return notify('Enter the WEB PASS shown on the station',true);adminToken=basicToken('admin',password);try{await loadConfig();sessionStorage.setItem('weatherAdminToken',adminToken);$('#settingsContent').classList.remove('hidden');$('#authState').textContent='Administration unlocked for this browser tab.';notify('Administration unlocked')}catch(error){lockAdmin(error.message);notify(error.message,true)}};
-function field(label,name,value='',placeholder='',type='text'){const wrap=document.createElement('label');wrap.className='field';wrap.textContent=label;const input=document.createElement('input');input.name=name;input.value=value;input.placeholder=placeholder;input.maxLength=96;input.type=type;wrap.append(input);return wrap}
-function addNode(data={}){const nodes=$('#nodes');if(nodes.children.length>=8){notify('Maximum eight nodes',true);return}const item=document.createElement('div');item.className='node';const head=document.createElement('div');head.className='node-head';const title=document.createElement('strong');title.textContent=data.name||'New node';const state=document.createElement('span');state.className='node-state';state.textContent=data.pairingRequired?'PROFILE REQUIRED':(data.hasSecret?'PAIRED':'NOT PAIRED');const remove=document.createElement('button');remove.className='btn danger';remove.type='button';remove.textContent='Remove';remove.onclick=()=>item.remove();head.append(title,state,remove);const grid=document.createElement('div');grid.className='form-grid';for(const [label,name,def,placeholder,type]of[['Node name','name','Greenhouse','','text'],['Node ID','id','','From node profile','text'],['Host or IP','host','','weather-node-abc123.local','text'],['Node secret','secret','',data.hasSecret?'Leave blank to keep stored secret':'64 hexadecimal characters','password'],['Sensor 1 label','insideLabel','Inside','','text'],['Sensor 2 label','outsideLabel','Outside','','text']])grid.append(field(label,name,data[name]??def,placeholder,type));const enabled=document.createElement('label');enabled.className='check';enabled.innerHTML='<input type="checkbox" name="enabled"> Enabled';enabled.querySelector('input').checked=data.enabled!==false;item.append(head,grid,enabled);nodes.append(item)}
-const configFields=['ssid','city','timezone','latitude','longitude','weatherMinutes','sensorMinutes','galleryMinutes'];
-async function loadConfig(){const config=await api('/api/config',{},true);configFields.forEach(key=>{const element=$('#'+key);if(element)element.value=config[key]??''});$('#bootGallery').checked=!!config.bootGallery;$('#nodes').replaceChildren();(config.nodes||[]).forEach(addNode);configLoaded=true;$('#settingsContent').classList.remove('hidden');return config}
-function collectConfig(){const data={};configFields.forEach(key=>data[key]=['latitude','longitude'].includes(key)?Number($('#'+key).value):['weatherMinutes','sensorMinutes','galleryMinutes'].includes(key)?Number($('#'+key).value):$('#'+key).value);data.wifiPassword=$('#wifiPassword').value;data.apPassword=$('#apPassword').value;data.adminPassword=$('#adminPassword').value;data.bootGallery=$('#bootGallery').checked;data.nodes=[...$('#nodes').children].map(row=>{const node={};row.querySelectorAll('input').forEach(input=>node[input.name]=input.type==='checkbox'?input.checked:input.value.trim());return node});return data}
-$('#addNode').onclick=()=>addNode();
-$('#importNode').onclick=async()=>{try{const file=$('#nodeProfile').files[0];if(!file)throw Error('Choose a .node.json profile first');if(file.size>32768)throw Error('Node profile is unexpectedly large');const profile=JSON.parse(await file.text());if(profile.schema!==2||profile.type!=='epaper-weather-node'||!/^[A-Za-z0-9-]{1,24}$/.test(profile.id||'')||!/^[A-Fa-f0-9]{64}$/.test(profile.secret||'')||!profile.host)throw Error('This is not a valid v4.4 node profile');const existing=[...$('#nodes').children].find(row=>row.querySelector('[name=id]')?.value===profile.id);if(existing)existing.remove();addNode({id:profile.id,name:profile.name,host:profile.host,secret:profile.secret,insideLabel:profile.insideLabel,outsideLabel:profile.outsideLabel,enabled:true,hasSecret:true});notify(`Imported ${profile.name}. Save settings to pair it with the station.`)}catch(error){notify(error.message,true)}};
-$('#save').onclick=async()=>{if(!requireAdmin())return;try{await api('/api/config',writeOptions(collectConfig()),true);notify('Saved. The station is restarting. Use its LAN address after reconnecting.')}catch(error){notify(error.message,true)}};
-$('#findCity').onclick=async()=>{try{const name=$('#city').value.trim();if(!name)throw Error('Enter a city first');const response=await fetch('https://geocoding-api.open-meteo.com/v1/search?count=1&name='+encodeURIComponent(name));const data=await response.json();if(!data.results?.length)throw Error('City not found or phone has no Internet access');$('#latitude').value=data.results[0].latitude;$('#longitude').value=data.results[0].longitude;notify('Coordinates updated')}catch(error){notify(error.message,true)}};
-async function listImages(){const data=await api('/api/images');images=data.images||[];const wrap=$('#pictures');wrap.replaceChildren();if(!images.length){wrap.innerHTML='<p class="muted">No stored images. Restore the built-in gallery.</p>';return}for(const name of images){const box=document.createElement('div');box.className='picture';const text=document.createElement('small');text.textContent=name;const remove=document.createElement('button');remove.className='btn danger';remove.textContent='Delete';remove.onclick=async()=>{if(!requireAdmin()||!confirm('Delete '+name+'?'))return;try{await api('/api/images/delete',writeOptions({name}),true);notify('Image deleted');await listImages()}catch(error){notify(error.message,true)}};box.append(text,remove);wrap.append(box)}}
-$('#restoreImages').onclick=async()=>{if(!requireAdmin())return;try{await api('/api/images/restore',writeOptions({restore:true}),true);notify('Default gallery restored');await listImages()}catch(error){notify(error.message,true)}};
-const WIDTH=792,HEIGHT=272,MAX_FILE_BYTES=25*1024*1024,OUTPUT_BYTES=8+(WIDTH*HEIGHT/8);let previewTimer=null;
-function supportedImage(file){const extension=(file.name.split('.').pop()||'').toLowerCase();return['jpg','jpeg','png','webp'].includes(extension)||['image/jpeg','image/png','image/webp'].includes(file.type)}
-async function decodeImage(file){if('createImageBitmap'in window){try{return await createImageBitmap(file,{imageOrientation:'from-image'})}catch(firstError){console.debug('createImageBitmap fallback',firstError)}}return await new Promise((resolve,reject)=>{const url=URL.createObjectURL(file),image=new Image();image.onload=()=>{URL.revokeObjectURL(url);resolve(image)};image.onerror=()=>{URL.revokeObjectURL(url);reject(Error('The browser could not decode this image. Re-save it as standard JPG, PNG or WebP.'))};image.src=url})}
-function sourceSize(source){return{width:source.width||source.naturalWidth,height:source.height||source.naturalHeight}}
-async function photoToBitmap(){const file=$('#photo').files[0];if(!file)throw Error('Choose an image first');if(!supportedImage(file))throw Error('Supported files: JPG/JPEG, PNG and WebP');if(file.size>MAX_FILE_BYTES)throw Error('The source file is over 25 MB. Pixel dimensions are resized automatically, but this file must first be compressed to protect phone memory.');const source=await decodeImage(file);try{const size=sourceSize(source);if(!size.width||!size.height)throw Error('The image has invalid dimensions');const canvas=$('#preview'),context=canvas.getContext('2d',{willReadFrequently:true});if(!context)throw Error('Canvas is not available in this browser');const sourceRatio=size.width/size.height,targetRatio=WIDTH/HEIGHT;let sx=0,sy=0,sw=size.width,sh=size.height;if(sourceRatio>targetRatio){sw=size.height*targetRatio;sx=(size.width-sw)/2}else{sh=size.width/targetRatio;sy=(size.height-sh)/2}context.save();context.fillStyle='white';context.fillRect(0,0,WIDTH,HEIGHT);context.imageSmoothingEnabled=true;context.imageSmoothingQuality='high';context.drawImage(source,sx,sy,sw,sh,0,0,WIDTH,HEIGHT);context.restore();const pixels=context.getImageData(0,0,WIDTH,HEIGHT),count=WIDTH*HEIGHT,gray=new Float32Array(count);for(let i=0;i<count;i++){const p=i*4;gray[i]=.299*pixels.data[p]+.587*pixels.data[p+1]+.114*pixels.data[p+2]}const threshold=Number($('#threshold').value),dither=$('#ditherMode').value==='floyd',invert=$('#invertImage').checked,bytes=new Uint8Array(OUTPUT_BYTES);bytes.set([69,80,68,49,24,3,16,1]);for(let y=0;y<HEIGHT;y++)for(let x=0;x<WIDTH;x++){const i=y*WIDTH+x,p=i*4,original=Math.max(0,Math.min(255,gray[i])),black=original<threshold,output=black?0:255,error=original-output;let finalBlack=invert?!black:black;pixels.data[p]=pixels.data[p+1]=pixels.data[p+2]=finalBlack?0:255;pixels.data[p+3]=255;if(finalBlack)bytes[8+y*(WIDTH/8)+(x>>3)]|=1<<(7-(x&7));if(dither){if(x+1<WIDTH)gray[i+1]+=error*7/16;if(y+1<HEIGHT){if(x>0)gray[i+WIDTH-1]+=error*3/16;gray[i+WIDTH]+=error*5/16;if(x+1<WIDTH)gray[i+WIDTH+1]+=error/16}}}context.putImageData(pixels,0,0);lastBitmap=bytes;$('#fileInfo').innerHTML=`<span>${file.name}</span><span>${size.width} x ${size.height} -> ${WIDTH} x ${HEIGHT}</span><span>${(file.size/1024/1024).toFixed(2)} MB -> ${OUTPUT_BYTES.toLocaleString()} bytes</span>`;return bytes}finally{if(source.close)source.close()}}
-function safeName(name){return name.replace(/\.[^.]+$/,'').replace(/[^A-Za-z0-9_-]+/g,'-').replace(/^-+|-+$/g,'').slice(0,30)||'picture'}
-async function updatePreview(){try{$('#convert').disabled=true;await photoToBitmap();notify('Preview ready. The image was center-cropped and resized automatically.')}catch(error){lastBitmap=null;notify(error.message,true)}finally{$('#convert').disabled=false}}
-$('#photo').onchange=()=>{const file=$('#photo').files[0];if(file&&!$('#photoName').value)$('#photoName').value=safeName(file.name);if(file)updatePreview()};$('#threshold').oninput=()=>{$('#thresholdValue').textContent=$('#threshold').value;clearTimeout(previewTimer);previewTimer=setTimeout(()=>{$('#photo').files[0]&&updatePreview()},280)};$('#ditherMode').onchange=()=>$('#photo').files[0]&&updatePreview();$('#invertImage').onchange=()=>$('#photo').files[0]&&updatePreview();$('#convert').onclick=updatePreview;
-$('#upload').onclick=async()=>{if(!requireAdmin())return;try{const name=$('#photoName').value.trim();if(!/^[A-Za-z0-9_-]{1,30}$/.test(name))throw Error('Use 1-30 letters, numbers, - or _ in the image name');const bytes=await photoToBitmap();const form=new FormData();form.append('file',new Blob([bytes],{type:'application/octet-stream'}),name+'.epd');const response=await fetch('/api/images/upload?name='+encodeURIComponent(name),{method:'POST',headers:{'X-Weather-Config':'1',...adminHeaders()},body:form});const data=await response.json().catch(()=>({}));if(response.status===401){lockAdmin();throw Error('Administrator password required')}if(!response.ok)throw Error(data.error||`HTTP ${response.status}`);notify('Image converted and uploaded');await listImages()}catch(error){notify(error.message,true)}};
-$('#showProjectQr').onclick=()=>$('#qr').src='/api/qr?type=project&t='+Date.now();$('#showPanelQr').onclick=()=>$('#qr').src='/api/qr?type=panel&t='+Date.now();
-loadStatus();statusTimer=setInterval(loadStatus,5000);if(adminToken){loadConfig().then(()=>{$('#authState').textContent='Administration unlocked for this browser tab.'}).catch(()=>lockAdmin())}
+const $ = selector => document.querySelector(selector);
+const $$ = selector => [...document.querySelectorAll(selector)];
+let statusTimer = null;
+let configLoaded = false;
+let images = [];
+let lastBitmap = null;
+let adminBasicToken = sessionStorage.getItem('weatherAdminBasic') || '';
+let adminPhysicalToken = sessionStorage.getItem('weatherAdminPhysical') || '';
+
+const notify = (text, error = false) => {
+  const box = $('#message');
+  box.textContent = text;
+  box.classList.toggle('error', error);
+  box.classList.add('show');
+  clearTimeout(box._timer);
+  box._timer = setTimeout(() => box.classList.remove('show'), 4200);
+};
+
+function basicToken(user, password) {
+  const bytes = new TextEncoder().encode(user + ':' + password);
+  let binary = '';
+  bytes.forEach(value => binary += String.fromCharCode(value));
+  return btoa(binary);
+}
+
+function hasAdminSession() {
+  return Boolean(adminBasicToken || adminPhysicalToken);
+}
+
+function adminHeaders() {
+  const headers = {};
+  if (adminBasicToken) headers.Authorization = 'Basic ' + adminBasicToken;
+  if (adminPhysicalToken) headers['X-Admin-Token'] = adminPhysicalToken;
+  return headers;
+}
+
+function clearAdminSessions(message = 'Administration locked') {
+  adminBasicToken = '';
+  adminPhysicalToken = '';
+  sessionStorage.removeItem('weatherAdminBasic');
+  sessionStorage.removeItem('weatherAdminPhysical');
+  $('#settingsContent').classList.add('hidden');
+  $('#authState').textContent = message;
+  configLoaded = false;
+}
+
+async function api(path, options = {}, admin = false) {
+  const headers = {...(options.headers || {}), ...(admin ? adminHeaders() : {})};
+  const response = await fetch(path, {cache: 'no-store', ...options, headers});
+  const data = await response.json().catch(() => ({}));
+  if (response.status === 401) {
+    clearAdminSessions('Administration expired or the password is incorrect.');
+    throw Error('Administrator access required. Use the WEB PASS or physical unlock.');
+  }
+  if (!response.ok) throw Error(data.error || `HTTP ${response.status}`);
+  return data;
+}
+
+function writeOptions(data, admin = true) {
+  return {
+    method: 'POST',
+    headers: {
+      'Content-Type': 'application/json',
+      'X-Weather-Config': '1',
+      ...(admin ? adminHeaders() : {})
+    },
+    body: JSON.stringify(data)
+  };
+}
+
+function switchTab(name) {
+  $$('.tab').forEach(button => button.classList.toggle('active', button.dataset.tab === name));
+  $$('.view').forEach(view => view.classList.toggle('active', view.id === name));
+  if (name === 'settings' && hasAdminSession() && !configLoaded) {
+    loadConfig().catch(error => clearAdminSessions(error.message));
+  }
+  if (name === 'gallery') listImages().catch(error => notify(error.message, true));
+}
+
+$$('.tab').forEach(button => button.onclick = () => switchTab(button.dataset.tab));
+
+function formatTime(epoch) {
+  if (!epoch) return '--';
+  return new Date(epoch * 1000).toLocaleString();
+}
+
+function weatherIcon(kind) {
+  return ({clear: 'SUN', clouds: 'CLOUD', rain: 'RAIN', snow: 'SNOW', mist: 'MIST', thunderstorm: 'STORM'})[kind] || '--';
+}
+
+function formatReading(reading) {
+  return reading.valid ? `${reading.temperatureC.toFixed(1)} C  ${Math.round(reading.humidityPercent)}%` : '--';
+}
+
+function stateLabel(state) {
+  return ({
+    ok: 'OK',
+    partial: 'ONE SENSOR MISSING',
+    'sensors-unavailable': 'NO SENSOR DATA',
+    'pairing-required': 'PAIR AGAIN',
+    'name-not-resolved': 'NAME NOT RESOLVED',
+    'network-unreachable': 'NODE OFFLINE',
+    'authentication-failed': 'AUTH FAILED',
+    'invalid-secret': 'INVALID SECRET',
+    'invalid-response': 'INVALID RESPONSE',
+    'station-offline': 'STATION OFFLINE',
+    waiting: 'WAITING'
+  })[state] || String(state || 'NO DATA').replaceAll('-', ' ').toUpperCase();
+}
+
+function sensorElement(reading, compact = false) {
+  const row = document.createElement('div');
+  row.className = (compact ? 'sensor-row' : 'reading-card') + (reading.valid ? '' : ' missing');
+  const name = document.createElement('span');
+  name.textContent = reading.name || 'SENSOR';
+  const value = document.createElement('b');
+  value.textContent = formatReading(reading);
+  row.append(name, value);
+  if (!compact) {
+    const detail = document.createElement('small');
+    detail.textContent = stateLabel(reading.state) + (reading.rssi ? ` | ${reading.rssi} dBm` : '') + (reading.ageSeconds ? ` | ${reading.ageSeconds}s old` : '');
+    row.append(detail);
+  }
+  return row;
+}
+
+function renderStatus(status) {
+  $('#connection').classList.add('online');
+  $('#connection span:last-child').textContent = status.stationConnected ? 'LAN ONLINE' : (status.apActive ? 'FALLBACK AP' : 'LOCAL ONLY');
+  $('#version').textContent = status.version || '--';
+  $('#projectVersion').textContent = 'v' + (status.version || '--');
+  $('#deviceId').textContent = status.device || '--';
+  $('#mode').textContent = (status.mode || '--').toUpperCase();
+  $('#ip').textContent = status.stationIp || status.apIp || '--';
+  $('#hostname').textContent = status.hostname || '--';
+  $('#lastUpdate').textContent = formatTime(status.weather?.updatedAt);
+  $('#galleryState').textContent = `${(status.gallery?.index || 0) + 1} / ${status.gallery?.count || 0}`;
+  $('#updateState').textContent = status.updating ? 'Refreshing data in background...' : 'Idle';
+  $('#lastError').textContent = status.lastError || 'No recent errors.';
+
+  const warning = $('#passwordWarning');
+  warning.classList.toggle('hidden', !status.adminPasswordDefault);
+  const adminState = $('#adminWindowState');
+  if (status.adminWindowActive) {
+    adminState.textContent = `Physical settings window is open${status.adminWindowSeconds ? ` for about ${Math.ceil(status.adminWindowSeconds / 60)} more minute(s)` : ''}. Tap “Use physical unlock” to authorize this browser without the password.`;
+    adminState.classList.remove('warning');
+  } else {
+    adminState.textContent = 'Hold MENU and EXIT together for three seconds before saving network or node settings, or to recover a forgotten password.';
+    adminState.classList.add('warning');
+    if (adminPhysicalToken) {
+      adminPhysicalToken = '';
+      sessionStorage.removeItem('weatherAdminPhysical');
+      if (!adminBasicToken) clearAdminSessions('The physical administration window has closed.');
+    }
+  }
+
+  const weather = status.weather || {};
+  $('#weatherIcon').textContent = weatherIcon(weather.kind);
+  $('#screenCity').textContent = weather.city || 'No weather data';
+  $('#screenTemp').textContent = weather.valid && Number.isFinite(weather.temperatureC) ? `${weather.temperatureC.toFixed(1)} C` : '-- C';
+  $('#screenMeta').textContent = weather.valid ? `${weather.pressureHpa || '--'} hPa | AQI ${weather.aqiValid ? weather.aqi : '--'} | ${formatTime(weather.updatedAt)}` : 'Waiting for a successful online update';
+
+  const sensorRows = [{name: 'LOCAL', state: status.local?.state, ...(status.local || {})}, ...(status.remote || [])];
+  $('#screenSensors').replaceChildren(...sensorRows.slice(0, 5).map(reading => sensorElement(reading, true)));
+  $('#allSensors').replaceChildren(...sensorRows.map(reading => sensorElement(reading)));
+
+  const forecast = (weather.forecast || []).slice(0, 8);
+  $('#screenForecast').replaceChildren(...forecast.map(point => {
+    const cell = document.createElement('div');
+    cell.innerHTML = `<b>${point.valid ? Math.round(point.temperatureC) + ' C' : '--'}</b><span>${point.precipitationValid ? 'P' + point.precipitation + '%' : 'P--'}</span><small>${point.hour >= 0 ? String(point.hour).padStart(2, '0') + ':00' : '--:--'}</small>`;
+    return cell;
+  }));
+
+  $('#projectLink').href = status.projectUrl || '#';
+  $('#projectLink').textContent = status.projectUrl || 'Project website';
+  $('#repoLink').href = status.repositoryUrl || '#';
+  $('#repoLink').textContent = status.repositoryUrl || 'GitHub repository';
+  $('#localLink').href = status.managementUrl || '#';
+  $('#localLink').textContent = status.managementUrl || '--';
+  $$('[data-action]').forEach(button => button.disabled = Boolean(status.updating));
+}
+
+async function loadStatus() {
+  try {
+    renderStatus(await api('/api/status'));
+  } catch (error) {
+    $('#connection').classList.remove('online');
+    $('#connection span:last-child').textContent = 'OFFLINE';
+    notify('Status unavailable: ' + error.message, true);
+  }
+}
+
+function requireAdmin() {
+  if (hasAdminSession()) return true;
+  switchTab('settings');
+  $('#adminLogin').focus();
+  notify('Use the WEB PASS or hold MENU + EXIT and choose physical unlock', true);
+  return false;
+}
+
+async function action(name) {
+  if (!requireAdmin()) return;
+  try {
+    const result = await api('/api/action', writeOptions({action: name}), true);
+    notify(result.message || 'Action queued');
+    setTimeout(loadStatus, 700);
+  } catch (error) {
+    notify(error.message, true);
+  }
+}
+
+$$('[data-action]').forEach(button => button.onclick = () => action(button.dataset.action));
+
+$('#unlock').onclick = async () => {
+  const password = $('#adminLogin').value;
+  if (!password) return notify('Enter the WEB PASS. A fresh installation starts with admin.', true);
+  adminBasicToken = basicToken('admin', password);
+  try {
+    await loadConfig();
+    sessionStorage.setItem('weatherAdminBasic', adminBasicToken);
+    $('#settingsContent').classList.remove('hidden');
+    $('#authState').textContent = 'Administration unlocked with the WEB PASS for this browser tab.';
+    notify('Administration unlocked');
+  } catch (error) {
+    adminBasicToken = '';
+    sessionStorage.removeItem('weatherAdminBasic');
+    notify(error.message, true);
+  }
+};
+
+$('#physicalUnlock').onclick = async () => {
+  try {
+    const session = await api('/api/admin/session', {
+      method: 'POST',
+      headers: {'X-Weather-Config': '1'},
+      body: '{}'
+    });
+    if (!session.token) throw Error('The station did not return a physical session token');
+    adminPhysicalToken = session.token;
+    sessionStorage.setItem('weatherAdminPhysical', adminPhysicalToken);
+    await loadConfig();
+    $('#settingsContent').classList.remove('hidden');
+    $('#authState').textContent = 'Administration unlocked by physical confirmation for this browser tab.';
+    notify(session.passwordChangeRequired ? 'Unlocked. Replace the default WEB PASS before saving.' : 'Physical administration unlocked');
+  } catch (error) {
+    notify(error.message, true);
+  }
+};
+
+$('#lockAdmin').onclick = () => {
+  clearAdminSessions();
+  notify('Administration locked in this browser');
+};
+
+function field(label, name, value = '', placeholder = '', type = 'text') {
+  const wrap = document.createElement('label');
+  wrap.className = 'field';
+  wrap.textContent = label;
+  const input = document.createElement('input');
+  input.name = name;
+  input.value = value;
+  input.placeholder = placeholder;
+  input.maxLength = 96;
+  input.type = type;
+  wrap.append(input);
+  return wrap;
+}
+
+function addNode(data = {}) {
+  const nodes = $('#nodes');
+  if (nodes.children.length >= 8) {
+    notify('Maximum eight nodes', true);
+    return;
+  }
+  const item = document.createElement('div');
+  item.className = 'node';
+  const head = document.createElement('div');
+  head.className = 'node-head';
+  const title = document.createElement('strong');
+  title.textContent = data.name || 'New node';
+  const state = document.createElement('span');
+  state.className = 'node-state';
+  state.textContent = data.pairingRequired ? 'PROFILE REQUIRED' : (data.hasSecret ? 'PAIRED' : 'NOT PAIRED');
+  const remove = document.createElement('button');
+  remove.className = 'btn danger';
+  remove.type = 'button';
+  remove.textContent = 'Remove';
+  remove.onclick = () => item.remove();
+  head.append(title, state, remove);
+  const grid = document.createElement('div');
+  grid.className = 'form-grid';
+  for (const [label, name, def, placeholder, type] of [
+    ['Node name', 'name', 'Greenhouse', '', 'text'],
+    ['Node ID', 'id', '', 'From node profile', 'text'],
+    ['Host or IP', 'host', '', 'weather-node-abc123.local', 'text'],
+    ['Node secret', 'secret', '', data.hasSecret ? 'Leave blank to keep stored secret' : '64 hexadecimal characters', 'password'],
+    ['Sensor 1 label', 'insideLabel', 'Inside', '', 'text'],
+    ['Sensor 2 label', 'outsideLabel', 'Outside', '', 'text']
+  ]) grid.append(field(label, name, data[name] ?? def, placeholder, type));
+  const enabled = document.createElement('label');
+  enabled.className = 'check';
+  enabled.innerHTML = '<input type="checkbox" name="enabled"> Enabled';
+  enabled.querySelector('input').checked = data.enabled !== false;
+  item.append(head, grid, enabled);
+  nodes.append(item);
+}
+
+const configFields = ['ssid', 'city', 'timezone', 'latitude', 'longitude', 'weatherMinutes', 'sensorMinutes', 'galleryMinutes'];
+
+async function loadConfig() {
+  const config = await api('/api/config', {}, true);
+  configFields.forEach(key => {
+    const element = $('#' + key);
+    if (element) element.value = config[key] ?? '';
+  });
+  $('#bootGallery').checked = Boolean(config.bootGallery);
+  $('#nodes').replaceChildren();
+  (config.nodes || []).forEach(addNode);
+  $('#passwordWarning').classList.toggle('hidden', !config.adminPasswordDefault);
+  configLoaded = true;
+  $('#settingsContent').classList.remove('hidden');
+  return config;
+}
+
+function collectConfig() {
+  const data = {};
+  configFields.forEach(key => data[key] = ['latitude', 'longitude'].includes(key) ? Number($('#' + key).value) : ['weatherMinutes', 'sensorMinutes', 'galleryMinutes'].includes(key) ? Number($('#' + key).value) : $('#' + key).value);
+  data.wifiPassword = $('#wifiPassword').value;
+  data.apPassword = $('#apPassword').value;
+  data.adminPassword = $('#adminPassword').value;
+  data.bootGallery = $('#bootGallery').checked;
+  data.nodes = [...$('#nodes').children].map(row => {
+    const node = {};
+    row.querySelectorAll('input').forEach(input => node[input.name] = input.type === 'checkbox' ? input.checked : input.value.trim());
+    return node;
+  });
+  return data;
+}
+
+$('#addNode').onclick = () => addNode();
+
+$('#importNode').onclick = async () => {
+  try {
+    const file = $('#nodeProfile').files[0];
+    if (!file) throw Error('Choose a .node.json profile first');
+    if (file.size > 32768) throw Error('Node profile is unexpectedly large');
+    const profile = JSON.parse(await file.text());
+    if (profile.schema !== 2 || profile.type !== 'epaper-weather-node' || !/^[A-Za-z0-9-]{1,24}$/.test(profile.id || '') || !/^[A-Fa-f0-9]{64}$/.test(profile.secret || '') || !profile.host) {
+      throw Error('This is not a valid sensor-node pairing profile');
+    }
+    const existing = [...$('#nodes').children].find(row => row.querySelector('[name=id]')?.value === profile.id);
+    if (existing) existing.remove();
+    addNode({
+      id: profile.id,
+      name: profile.name,
+      host: profile.host,
+      secret: profile.secret,
+      insideLabel: profile.insideLabel,
+      outsideLabel: profile.outsideLabel,
+      enabled: true,
+      hasSecret: true
+    });
+    notify(`Imported ${profile.name}. Hold MENU + EXIT for three seconds, then save settings.`);
+  } catch (error) {
+    notify(error.message, true);
+  }
+};
+
+$('#save').onclick = async () => {
+  if (!requireAdmin()) return;
+  try {
+    const data = collectConfig();
+    if ($('#passwordWarning') && !$('#passwordWarning').classList.contains('hidden') && !data.adminPassword) {
+      throw Error('Replace the default WEB PASS before saving. Use at least 8 characters.');
+    }
+    await api('/api/config', writeOptions(data), true);
+    notify('Saved. The station is restarting. Use its LAN address after reconnecting.');
+  } catch (error) {
+    notify(error.message, true);
+  }
+};
+
+$('#findCity').onclick = async () => {
+  try {
+    const name = $('#city').value.trim();
+    if (!name) throw Error('Enter a city first');
+    const response = await fetch('https://geocoding-api.open-meteo.com/v1/search?count=1&name=' + encodeURIComponent(name));
+    const data = await response.json();
+    if (!data.results?.length) throw Error('City not found or phone has no Internet access');
+    $('#latitude').value = data.results[0].latitude;
+    $('#longitude').value = data.results[0].longitude;
+    notify('Coordinates updated');
+  } catch (error) {
+    notify(error.message, true);
+  }
+};
+
+async function listImages() {
+  const data = await api('/api/images');
+  images = data.images || [];
+  const wrap = $('#pictures');
+  wrap.replaceChildren();
+  if (!images.length) {
+    wrap.innerHTML = '<p class="muted">No stored images. Restore the built-in gallery.</p>';
+    return;
+  }
+  for (const name of images) {
+    const box = document.createElement('div');
+    box.className = 'picture';
+    const text = document.createElement('small');
+    text.textContent = name;
+    const remove = document.createElement('button');
+    remove.className = 'btn danger';
+    remove.textContent = 'Delete';
+    remove.onclick = async () => {
+      if (!requireAdmin() || !confirm('Delete ' + name + '?')) return;
+      try {
+        await api('/api/images/delete', writeOptions({name}), true);
+        notify('Image deleted');
+        await listImages();
+      } catch (error) {
+        notify(error.message, true);
+      }
+    };
+    box.append(text, remove);
+    wrap.append(box);
+  }
+}
+
+$('#restoreImages').onclick = async () => {
+  if (!requireAdmin()) return;
+  try {
+    await api('/api/images/restore', writeOptions({restore: true}), true);
+    notify('Default gallery restored');
+    await listImages();
+  } catch (error) {
+    notify(error.message, true);
+  }
+};
+
+const WIDTH = 792;
+const HEIGHT = 272;
+const MAX_FILE_BYTES = 25 * 1024 * 1024;
+const OUTPUT_BYTES = 8 + (WIDTH * HEIGHT / 8);
+let previewTimer = null;
+
+function supportedImage(file) {
+  const extension = (file.name.split('.').pop() || '').toLowerCase();
+  return ['jpg', 'jpeg', 'png', 'webp'].includes(extension) || ['image/jpeg', 'image/png', 'image/webp'].includes(file.type);
+}
+
+async function decodeImage(file) {
+  if ('createImageBitmap' in window) {
+    try {
+      return await createImageBitmap(file, {imageOrientation: 'from-image'});
+    } catch (firstError) {
+      console.debug('createImageBitmap fallback', firstError);
+    }
+  }
+  return await new Promise((resolve, reject) => {
+    const url = URL.createObjectURL(file);
+    const image = new Image();
+    image.onload = () => {
+      URL.revokeObjectURL(url);
+      resolve(image);
+    };
+    image.onerror = () => {
+      URL.revokeObjectURL(url);
+      reject(Error('The browser could not decode this image. Re-save it as standard JPG, PNG or WebP.'));
+    };
+    image.src = url;
+  });
+}
+
+function sourceSize(source) {
+  return {width: source.width || source.naturalWidth, height: source.height || source.naturalHeight};
+}
+
+async function photoToBitmap() {
+  const file = $('#photo').files[0];
+  if (!file) throw Error('Choose an image first');
+  if (!supportedImage(file)) throw Error('Supported files: JPG/JPEG, PNG and WebP');
+  if (file.size > MAX_FILE_BYTES) throw Error('The source file is over 25 MB. Pixel dimensions are resized automatically, but this file must first be compressed to protect phone memory.');
+  const source = await decodeImage(file);
+  try {
+    const size = sourceSize(source);
+    if (!size.width || !size.height) throw Error('The image has invalid dimensions');
+    const canvas = $('#preview');
+    const context = canvas.getContext('2d', {willReadFrequently: true});
+    if (!context) throw Error('Canvas is not available in this browser');
+    const sourceRatio = size.width / size.height;
+    const targetRatio = WIDTH / HEIGHT;
+    let sx = 0, sy = 0, sw = size.width, sh = size.height;
+    if (sourceRatio > targetRatio) {
+      sw = size.height * targetRatio;
+      sx = (size.width - sw) / 2;
+    } else {
+      sh = size.width / targetRatio;
+      sy = (size.height - sh) / 2;
+    }
+    context.save();
+    context.fillStyle = 'white';
+    context.fillRect(0, 0, WIDTH, HEIGHT);
+    context.imageSmoothingEnabled = true;
+    context.imageSmoothingQuality = 'high';
+    context.drawImage(source, sx, sy, sw, sh, 0, 0, WIDTH, HEIGHT);
+    context.restore();
+    const pixels = context.getImageData(0, 0, WIDTH, HEIGHT);
+    const count = WIDTH * HEIGHT;
+    const gray = new Float32Array(count);
+    for (let i = 0; i < count; i++) {
+      const p = i * 4;
+      gray[i] = .299 * pixels.data[p] + .587 * pixels.data[p + 1] + .114 * pixels.data[p + 2];
+    }
+    const threshold = Number($('#threshold').value);
+    const dither = $('#ditherMode').value === 'floyd';
+    const invert = $('#invertImage').checked;
+    const bytes = new Uint8Array(OUTPUT_BYTES);
+    bytes.set([69, 80, 68, 49, 24, 3, 16, 1]);
+    for (let y = 0; y < HEIGHT; y++) {
+      for (let x = 0; x < WIDTH; x++) {
+        const i = y * WIDTH + x;
+        const p = i * 4;
+        const original = Math.max(0, Math.min(255, gray[i]));
+        const black = original < threshold;
+        const output = black ? 0 : 255;
+        const error = original - output;
+        const finalBlack = invert ? !black : black;
+        pixels.data[p] = pixels.data[p + 1] = pixels.data[p + 2] = finalBlack ? 0 : 255;
+        pixels.data[p + 3] = 255;
+        if (finalBlack) bytes[8 + y * (WIDTH / 8) + (x >> 3)] |= 1 << (7 - (x & 7));
+        if (dither) {
+          if (x + 1 < WIDTH) gray[i + 1] += error * 7 / 16;
+          if (y + 1 < HEIGHT) {
+            if (x > 0) gray[i + WIDTH - 1] += error * 3 / 16;
+            gray[i + WIDTH] += error * 5 / 16;
+            if (x + 1 < WIDTH) gray[i + WIDTH + 1] += error / 16;
+          }
+        }
+      }
+    }
+    context.putImageData(pixels, 0, 0);
+    lastBitmap = bytes;
+    $('#fileInfo').innerHTML = `<span>${file.name}</span><span>${size.width} x ${size.height} -> ${WIDTH} x ${HEIGHT}</span><span>${(file.size / 1024 / 1024).toFixed(2)} MB -> ${OUTPUT_BYTES.toLocaleString()} bytes</span>`;
+    return bytes;
+  } finally {
+    if (source.close) source.close();
+  }
+}
+
+function safeName(name) {
+  return name.replace(/\.[^.]+$/, '').replace(/[^A-Za-z0-9_-]+/g, '-').replace(/^-+|-+$/g, '').slice(0, 30) || 'picture';
+}
+
+async function updatePreview() {
+  try {
+    $('#convert').disabled = true;
+    await photoToBitmap();
+    notify('Preview ready. The image was center-cropped and resized automatically.');
+  } catch (error) {
+    lastBitmap = null;
+    notify(error.message, true);
+  } finally {
+    $('#convert').disabled = false;
+  }
+}
+
+$('#photo').onchange = () => {
+  const file = $('#photo').files[0];
+  if (file && !$('#photoName').value) $('#photoName').value = safeName(file.name);
+  if (file) updatePreview();
+};
+$('#threshold').oninput = () => {
+  $('#thresholdValue').textContent = $('#threshold').value;
+  clearTimeout(previewTimer);
+  previewTimer = setTimeout(() => $('#photo').files[0] && updatePreview(), 280);
+};
+$('#ditherMode').onchange = () => $('#photo').files[0] && updatePreview();
+$('#invertImage').onchange = () => $('#photo').files[0] && updatePreview();
+$('#convert').onclick = updatePreview;
+
+$('#upload').onclick = async () => {
+  if (!requireAdmin()) return;
+  try {
+    const name = $('#photoName').value.trim();
+    if (!/^[A-Za-z0-9_-]{1,30}$/.test(name)) throw Error('Use 1-30 letters, numbers, - or _ in the image name');
+    const bytes = await photoToBitmap();
+    const form = new FormData();
+    form.append('file', new Blob([bytes], {type: 'application/octet-stream'}), name + '.epd');
+    const response = await fetch('/api/images/upload?name=' + encodeURIComponent(name), {
+      method: 'POST',
+      headers: {'X-Weather-Config': '1', ...adminHeaders()},
+      body: form
+    });
+    const data = await response.json().catch(() => ({}));
+    if (response.status === 401) {
+      clearAdminSessions();
+      throw Error('Administrator access required');
+    }
+    if (!response.ok) throw Error(data.error || `HTTP ${response.status}`);
+    notify('Image converted and uploaded');
+    await listImages();
+  } catch (error) {
+    notify(error.message, true);
+  }
+};
+
+$('#showProjectQr').onclick = () => $('#qr').src = '/api/qr?type=project&t=' + Date.now();
+$('#showPanelQr').onclick = () => $('#qr').src = '/api/qr?type=panel&t=' + Date.now();
+
+loadStatus();
+statusTimer = setInterval(loadStatus, 5000);
+if (hasAdminSession()) {
+  loadConfig()
+    .then(() => $('#authState').textContent = 'Administration restored for this browser tab.')
+    .catch(() => clearAdminSessions());
+}
+
 </script>
 </body>
 </html>

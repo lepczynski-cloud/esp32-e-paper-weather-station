@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Offline project and generated-asset checks for release 4.4."""
+"""Offline project and generated-asset checks for release 4.5."""
 from __future__ import annotations
 
 import json
@@ -8,7 +8,7 @@ import struct
 import sys
 
 ROOT = pathlib.Path(__file__).resolve().parents[1]
-VERSION = "4.4.0"
+VERSION = "4.5.0"
 
 
 def require(text: str, fragment: str, message: str) -> None:
@@ -30,18 +30,25 @@ def check() -> None:
     assert "WiFi.softAP" not in node and "WiFi.mode(WIFI_AP)" not in node
     require(node, "useStatic", "Optional static IPv4 support is missing")
     require(node, "WiFi.begin(", "DHCP/default station mode is missing")
-    require(node, "MDNS.addService(\"epaper-node\"", "Node mDNS discovery is missing")
+    require(node, 'MDNS.addService("epaper-node"', "Node mDNS discovery is missing")
     require(node, "mbedtls_md_hmac", "Node HMAC authentication is missing")
     require(node, "serviceSampling()", "Background sensor sampling is missing")
+    require(node, 'command == "hello"', "USB handshake command is missing")
     require(node, 'command == "status"', "USB verification command is missing")
+    require(node, '"ready"', "USB ready beacon is missing")
+    require(node, "epaper-weather-node-usb-v1", "USB protocol identity is missing")
+    require(node, "secretFingerprint", "Node pairing fingerprint is missing")
+    require(node, "serviceSerialReadyBeacon()", "USB ready beacon service is missing")
     require(node, "pollSerial()", "Sensor node USB provisioning is missing")
     require(node, "WiFi.reconnect()", "Sensor node reconnect logic is missing")
+    require(node, 'response["reply"]', "USB replies must identify the command")
     assert 'server.on("/api/config"' not in node
 
     station = (ROOT / "firmware/station/src/main.cpp").read_text()
-    require(station, "kHoldApMs = 2500", "Long-press settings action is missing")
-    require(station, "processPortalAction", "Phone control actions are missing")
+    require(station, "kPhysicalUnlockMs = 3000", "Two-button physical unlock is missing")
+    require(station, "const bool bothDown", "MENU + EXIT chord is missing")
     require(station, "Portal::enableWindow()", "Physical settings window action is missing")
+    require(station, "processPortalAction", "Phone control actions are missing")
     require(station, "Data refresh is independent", "Gallery background refresh is missing")
     assert "!RuntimeState::galleryMode && !RuntimeState::infoMode" not in station.split("void loop()", 1)[1], (
         "Scheduled updates must not stop in gallery or info mode"
@@ -59,12 +66,16 @@ def check() -> None:
     require(ui, "printMissingReading", "Missing sensor marker is absent")
     require(ui, "renderInfo(", "Station information screen is absent")
     require(ui, "drawQr(", "E-paper QR codes are absent")
+    require(ui, "MENU+EXIT 3s", "Physical recovery instruction is absent")
     assert "GH CACHE" not in ui and "LIVE" not in ui
 
     portal = (ROOT / "firmware/station/src/portal.cpp").read_text()
     require(portal, "EmbeddedPortal::kHtml", "Portal must be embedded in firmware")
     require(portal, 'server.on("/api/status"', "Mobile dashboard API is missing")
     require(portal, 'server.on("/api/action"', "Remote action API is missing")
+    require(portal, 'server.on("/api/admin/session"', "Physical recovery API is missing")
+    require(portal, 'server.header("X-Admin-Token")', "Temporary physical token is missing")
+    require(portal, "randomHexToken", "Temporary physical token generation is missing")
     require(portal, "startMdns()", "LAN mDNS management is missing")
     require(portal, "startServer()", "Always-available LAN server is missing")
     require(portal, "enableFallback", "Fallback hotspot support is missing")
@@ -77,9 +88,11 @@ def check() -> None:
     assert "authorized()" not in root_route, "Read-only dashboard must open without admin authentication"
 
     settings = (ROOT / "firmware/station/src/settings.cpp").read_text()
-    require(settings, "randomPassword(14)", "Generated AP password is missing")
-    require(settings, "randomPassword(16)", "Generated web password is missing")
+    require(settings, "randomNumericPin(8)", "Easy per-device fallback AP PIN is missing")
+    require(settings, 'settings.adminPassword = "admin"', "Documented fresh admin password is missing")
+    require(settings, "adminPasswordIsDefault", "Default-password state is missing")
     require(settings, "must be different", "Password separation check is missing")
+    require(settings, "Choose a non-default admin password", "Forced replacement of the default password is missing")
     require(settings, "validSecret", "Node profile secret validation is missing")
     require(settings, '"host"', "Node hostname storage is missing")
 
@@ -96,14 +109,27 @@ def check() -> None:
     require(portal_html, "createImageBitmap", "Robust image decoding is missing")
     require(portal_html, "center-crops", "Image auto-crop guidance is missing")
     require(portal_html, "25 MB", "Image size limit is not documented")
-    require(portal_html, "sensorRows.slice(0,5)", "Phone preview sensor limit changed unexpectedly")
+    require(portal_html, "sensorRows.slice(0, 5)", "Phone preview sensor limit changed unexpectedly")
     require(portal_html, "adminWindowState", "Physical settings window status is missing")
+    require(portal_html, "Use physical unlock", "Password recovery control is missing")
+    require(portal_html, "weatherAdminPhysical", "Temporary browser token storage is missing")
+    require(portal_html, "default WEB PASS", "Default-password warning is missing")
 
     public_setup = (ROOT / "web/node-setup.js").read_text()
     require(public_setup, "downloadProfile", "Pairing profile download is missing")
+    require(public_setup, "downloadNodeProfile", "Manual pairing profile control is missing")
+    require(public_setup, "profileSessionKey", "Pairing profile recovery storage is missing")
+    require(public_setup, "draftSessionKey", "Pending pairing data recovery is missing")
+    require(public_setup, "serialProtocol", "USB protocol validation is missing")
+    require(public_setup, "verifyPairingDraft", "Pairing-profile recovery verification is missing")
+    require(public_setup, "for (let attempt = 1; attempt <= 2", "Automatic USB reopen retry is missing")
+    require(public_setup, "command: 'hello'", "USB node handshake is missing")
+    require(public_setup, "retryEveryMs", "USB command retry logic is missing")
     require(public_setup, "command: 'status'", "USB node verification is missing")
     require(public_setup, "useStatic", "DHCP/static selector support is missing")
     require(public_setup, "randomSecret", "Per-node secret generation is missing")
+    public_html = (ROOT / "web/index.html").read_text()
+    require(public_html, 'id="downloadNodeProfile"', "Manual profile download button is missing")
 
     station_sources = "\n".join(
         path.read_text() for path in (ROOT / "firmware/station/src").glob("*.cpp")
@@ -117,6 +143,7 @@ def check() -> None:
     require(station_ini, "ricmoo/QRCode@0.0.1", "QRCode dependency is missing")
     require(station_ini, "prebuild_assets.py", "Embedded asset prebuild is missing")
     require(node_ini, "esp32-c3-devkitm-1", "Wrong sensor-node target")
+    require(node_ini, "ARDUINO_USB_CDC_ON_BOOT=1", "ESP32-C3 native USB CDC must start on boot")
 
     sources = json.loads((ROOT / "assets/gallery_sources.json").read_text())
     assert len(sources) == 10 and len({item["name"] for item in sources}) == 10
@@ -154,6 +181,7 @@ def check() -> None:
                 assert path.is_file(), path
                 manifest = json.loads(path.read_text())
                 assert manifest["version"] == VERSION
+                assert VERSION not in manifest["name"], "Manifest name must not repeat the version"
                 for part in manifest["builds"][0]["parts"]:
                     assert (dist / part["path"]).is_file(), part
         assert len(list((dist / "assets/gallery").glob("*.webp"))) == 10

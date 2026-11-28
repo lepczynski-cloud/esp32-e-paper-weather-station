@@ -7,6 +7,7 @@
 #include <LittleFS.h>
 #include <WebServer.h>
 #include <WiFi.h>
+#include <esp_system.h>
 #include <cstring>
 #include <qrcode.h>
 
@@ -33,8 +34,62 @@ Action pendingAction = Action::kNone;
 File uploading;
 bool uploadValid = false;
 String temporaryName;
+String physicalToken;
 
 void touchWindow() { openedAt = millis(); }
+
+String randomHexToken() {
+  static const char digits[] = "0123456789abcdef";
+  String token;
+  token.reserve(64);
+  for (uint8_t i = 0; i < 32; ++i) {
+    const uint8_t value = static_cast<uint8_t>(esp_random());
+    token += digits[(value >> 4) & 0x0F];
+    token += digits[value & 0x0F];
+  }
+  return token;
+}
+
+void openAdminWindow(const bool manual) {
+  manualWindow = manual;
+  adminWindowOpen = true;
+  physicalToken = randomHexToken();
+  touchWindow();
+}
+
+bool physicalAuthorized() {
+  const String supplied = server.header("X-Admin-Token");
+  return (adminWindowOpen || needsSetup()) && !physicalToken.isEmpty() &&
+         supplied.length() == physicalToken.length() && supplied == physicalToken;
+}
+
+bool passwordAuthorized() {
+  if (SettingsStore::adminPasswordIsDefault() && !needsSetup() &&
+      !adminWindowOpen) {
+    return false;
+  }
+  return server.authenticate(ProjectInfo::kPortalUser,
+                             SettingsStore::settings.adminPassword.c_str());
+}
+
+bool hasAdminCredential() {
+  return physicalAuthorized() || passwordAuthorized();
+}
+
+bool validWriteRequest() {
+  if (server.header("X-Weather-Config") != "1") {
+    server.send(403, "application/json", "{\"error\":\"Missing write header\"}");
+    return false;
+  }
+  const String origin = server.header("Origin");
+  const String expected = String("http://") + server.hostHeader();
+  if (!origin.isEmpty() && origin != expected) {
+    server.send(403, "application/json",
+                "{\"error\":\"Cross-origin write blocked\"}");
+    return false;
+  }
+  return true;
+}
 
 void startServer() {
   if (serverRunning) return;
@@ -64,30 +119,17 @@ void startMdns() {
 }
 
 bool authorized() {
-  if (!server.authenticate(ProjectInfo::kPortalUser,
-                           SettingsStore::settings.adminPassword.c_str())) {
-    server.requestAuthentication(BASIC_AUTH, "Weather Station Administration");
-    return false;
-  }
-  return true;
+  if (hasAdminCredential()) return true;
+  server.requestAuthentication(BASIC_AUTH, "Weather Station Administration");
+  return false;
 }
 
 bool guardedWrite(const bool requirePhysicalWindow = false) {
   if (!authorized()) return false;
-  if (server.header("X-Weather-Config") != "1") {
-    server.send(403, "application/json", "{\"error\":\"Missing write header\"}");
-    return false;
-  }
-  const String origin = server.header("Origin");
-  const String expected = String("http://") + server.hostHeader();
-  if (!origin.isEmpty() && origin != expected) {
-    server.send(403, "application/json",
-                "{\"error\":\"Cross-origin write blocked\"}");
-    return false;
-  }
+  if (!validWriteRequest()) return false;
   if (requirePhysicalWindow && !needsSetup() && !adminWindowOpen) {
     server.send(423, "application/json",
-                "{\"error\":\"Hold the rotary button for 2.5 seconds, then save again within 10 minutes\"}");
+                "{\"error\":\"Hold MENU and EXIT together for 3 seconds, then save again within 10 minutes\"}");
     return false;
   }
   return true;
@@ -157,6 +199,7 @@ void handleStatus() {
   document["serverActive"] = serverRunning;
   document["apActive"] = apMode;
   document["adminWindowActive"] = adminWindowOpen || needsSetup();
+  document["adminPasswordDefault"] = SettingsStore::adminPasswordIsDefault();
   document["adminWindowSeconds"] =
       (adminWindowOpen && manualWindow && millis() - openedAt < AppConfig::kConfigWindowMs)
           ? (AppConfig::kConfigWindowMs - (millis() - openedAt)) / 1000UL
@@ -216,6 +259,27 @@ void handleStatus() {
     item["rssi"] = reading.rssiDbm;
     item["ageSeconds"] = reading.ageSeconds;
   }
+  sendJson(document);
+}
+
+void handleAdminSession() {
+  if (!validWriteRequest()) return;
+  if (!adminWindowOpen && !needsSetup()) {
+    sendError(423,
+              "Hold MENU and EXIT together for 3 seconds, then try again within 10 minutes");
+    return;
+  }
+  if (physicalToken.isEmpty()) physicalToken = randomHexToken();
+  const uint32_t elapsed = millis() - openedAt;
+  const uint32_t remaining =
+      elapsed < AppConfig::kConfigWindowMs
+          ? AppConfig::kConfigWindowMs - elapsed
+          : 0;
+  JsonDocument document;
+  document["token"] = physicalToken;
+  document["expiresInSeconds"] = needsSetup() ? 0 : remaining / 1000UL;
+  document["passwordChangeRequired"] =
+      SettingsStore::adminPasswordIsDefault();
   sendJson(document);
 }
 
@@ -294,9 +358,7 @@ void receiveGalleryUpload() {
   HTTPUpload& upload = server.upload();
   if (upload.status == UPLOAD_FILE_START) {
     uploadValid = false;
-    if (!Gallery::filesystemAvailable() ||
-        !server.authenticate(ProjectInfo::kPortalUser,
-                             SettingsStore::settings.adminPassword.c_str()) ||
+    if (!Gallery::filesystemAvailable() || !hasAdminCredential() ||
         server.header("X-Weather-Config") != "1") {
       return;
     }
@@ -435,14 +497,15 @@ void handleQr() {
 }
 
 void routes() {
-  const char* headers[] = {"Origin", "X-Weather-Config"};
-  server.collectHeaders(headers, 2);
+  const char* headers[] = {"Origin", "X-Weather-Config", "X-Admin-Token"};
+  server.collectHeaders(headers, 3);
 
   server.on("/", HTTP_GET, []() {
     addSecurityHeaders();
     server.send_P(200, PSTR("text/html; charset=utf-8"), EmbeddedPortal::kHtml);
   });
   server.on("/api/status", HTTP_GET, handleStatus);
+  server.on("/api/admin/session", HTTP_POST, handleAdminSession);
   server.on("/api/config", HTTP_GET, handleConfigRead);
   server.on("/api/config", HTTP_POST, handleConfigSave);
   server.on("/api/action", HTTP_POST, handleAction);
@@ -478,17 +541,12 @@ void turnOnAp(const bool manual, const bool showScreen) {
                SettingsStore::settings.wifiPassword.c_str());
   }
   apMode = true;
-  manualWindow = manual;
-  adminWindowOpen = true;
-  touchWindow();
+  openAdminWindow(manual);
   startServer();
 
   Serial.println(String("Fallback SSID: ") + ssid);
-  Serial.println(String("Fallback Wi-Fi password: ") +
-                 SettingsStore::settings.apPassword);
   Serial.println(String("Web username: ") + ProjectInfo::kPortalUser);
-  Serial.println(String("Web password: ") +
-                 SettingsStore::settings.adminPassword);
+  Serial.println("Setup credentials are shown on the e-paper display only");
   Serial.println(String("Fallback URL: ") + ProjectInfo::kSetupUrl);
   if (showScreen) showSetupScreen();
 }
@@ -530,18 +588,14 @@ void onStationDisconnected() { stopMdns(); }
 void enableWindow() {
   begin();
   if (WiFi.status() == WL_CONNECTED && !apMode) {
-    manualWindow = true;
-    adminWindowOpen = true;
-    touchWindow();
+    openAdminWindow(true);
     Serial.println("Administrative settings unlocked for 10 minutes on the home LAN");
     return;
   }
   if (!apMode) {
     turnOnAp(true, true);
   } else {
-    manualWindow = true;
-    adminWindowOpen = true;
-    touchWindow();
+    openAdminWindow(true);
     showSetupScreen();
   }
 }
@@ -550,7 +604,7 @@ void enableFallback(const bool showScreen) {
   begin();
   if (!apMode) turnOnAp(false, showScreen);
   else {
-    adminWindowOpen = true;
+    openAdminWindow(false);
     if (showScreen) showSetupScreen();
   }
 }
@@ -559,6 +613,7 @@ void stopWindow() {
   if (needsSetup()) return;
   adminWindowOpen = false;
   manualWindow = false;
+  physicalToken = "";
   if (apMode) {
     WiFi.softAPdisconnect(true);
     apMode = false;

@@ -9,33 +9,38 @@ picture gallery.
 **Project website and USB installers:** https://weather-station.lepczynski.it/  
 **Repository:** https://github.com/lepczynski-cloud/esp32-e-paper-weather-station
 
-Current source version: **4.4.0**
+Current source version: **4.5.0**
 
-## What version 4.4 changes
+## What version 4.5 changes
 
+- ESP32-C3 USB setup now waits for an explicit firmware handshake and retries
+  commands after native USB restarts. A delayed boot no longer immediately
+  becomes a generic timeout.
+- The node pairing profile is downloaded automatically after a confirmed NVS
+  write and can also be downloaded again manually from the same browser tab.
+  A successful USB verification can recreate the profile after a lost
+  acknowledgement, using the values still present in the form.
+- ESP Web Tools manifests keep the product name and firmware version separate,
+  so the confirmation dialog no longer prints the version twice.
+- Fresh station installations use a per-device eight-digit fallback-AP PIN and
+  the documented initial web password `admin`. The panel requires that default
+  password to be replaced before normal settings are saved.
+- Holding **MENU and EXIT together for three seconds** opens a ten-minute
+  physical administration window. The phone can request a temporary in-memory
+  token during that window, so a forgotten web password can be replaced without
+  erasing the station or exposing a permanent bypass.
+- Existing v4.4 credentials are preserved by firmware-only updates. The
+  physical recovery flow works even when the previous generated password was
+  not written down.
 - The phone dashboard stays available on the home LAN by station IP and its
-  unique `weather-station-xxxxxx.local` hostname.
-- The fallback hotspot is separate from the management server. It starts only
-  for first setup, after a failed home Wi-Fi connection, or on a long rotary
-  press.
+  unique `weather-station-xxxxxx.local` hostname. The fallback hotspot is only
+  for initial setup or connection recovery.
 - Weather and sensor schedules keep running in weather, gallery and information
   modes. Background updates never force the e-paper out of gallery mode.
-- The station remains connected to home Wi-Fi with modem sleep instead of
-  disabling the radio between updates.
-- ESP32-C3 nodes use DHCP and unique `.local` hostnames by default. Optional
-  static IPv4 remains available as an advanced setting.
-- Node communication uses a per-device 256-bit secret and HMAC-SHA256 request
-  signatures. The secret is never transmitted in an HTTP request.
-- USB setup downloads a `.node.json` pairing profile. Importing the profile in
-  the station replaces manual copying of addresses and passwords.
-- Each sensor node samples DHT11 modules in the background and returns cached
-  measurements immediately, so one unavailable DHT11 cannot block the station
-  web panel for several seconds.
-- The image tool accepts JPG/JPEG, PNG and WebP files up to 25 MB. It reads image
-  orientation, centre-crops, resizes to 792 x 272 and converts to a one-bit EPD
-  file in the browser. Source dimensions do not need to match the display.
-- Configured sensors remain visible if data is missing. Their labels stay on
-  screen and the value becomes a crossed sensor symbol with `--`.
+- ESP32-C3 nodes use DHCP and unique `.local` hostnames by default, with optional
+  static IPv4, background DHT11 sampling and HMAC-SHA256 authenticated reads.
+- The image tool accepts JPG/JPEG, PNG and WebP files up to 25 MB, applies
+  orientation, centre-crops and resizes them to 792 x 272 in the browser.
 
 ## Repository layout
 
@@ -72,7 +77,7 @@ an independent CLion and PlatformIO project.
 | GPIO7 | E-paper power |
 | GPIO2 | MENU, weather and immediate refresh |
 | GPIO1 | EXIT, gallery and next picture |
-| GPIO5 | Rotary click and long-press action |
+| GPIO5 | Rotary click, station information page |
 | GPIO6 / GPIO4 | Rotary previous / next |
 
 ### Remote ESP32-C3 node
@@ -117,19 +122,21 @@ firmware update preserves NVS configuration and the existing user gallery.
 
 ## First startup and fallback hotspot
 
-On first startup the station creates:
+On a fresh first startup the station creates:
 
 ```text
 SSID: Epaper-Setup-XXXXXX
-Setup Wi-Fi password: generated per device
+Setup Wi-Fi PIN: an eight-digit per-device code
 Web username: admin
-Web password: a different generated password
+Initial WEB PASS: admin
 Management URL: http://192.168.4.1/
 ```
 
-Both passwords and QR codes are shown on the e-paper setup page. The setup
-Wi-Fi password is used to join the hotspot. The separate web password is used
-for administrator access in the browser.
+The setup PIN, initial web credentials and QR codes are shown on the e-paper
+setup page. The PIN is used only to join the temporary hotspot. The initial
+`admin` web password is intentionally easy to recover during first setup, but
+sensitive changes still require physical confirmation and the panel requires a
+new password of at least eight characters before saving normal settings.
 
 After the station joins home Wi-Fi, the fallback AP closes and the dashboard
 continues running on the home LAN:
@@ -141,7 +148,10 @@ http://STATION_IP/
 
 The current IP and hostname are shown on the information page. If the home
 network cannot be reached, the station automatically starts the fallback AP.
-A 2.5-second rotary hold unlocks sensitive settings for 10 minutes on a working LAN. If the station is offline, the same action opens the fallback AP for recovery.
+On a working LAN, hold MENU and EXIT together for three seconds to open a
+ten-minute physical administration window. In the phone panel choose **Use
+physical unlock** to obtain a temporary browser-session token. This is also the
+password-recovery method.
 
 ## Phone dashboard
 
@@ -155,9 +165,10 @@ The embedded responsive interface has four sections:
 - **Project:** firmware version, device ID, project links and QR codes.
 
 The read-only dashboard is available on the trusted LAN without entering the
-administrator password. Display controls require the separate web password.
-Network and node configuration changes additionally require a 2.5-second
-physical rotary hold, which opens a ten-minute settings window.
+administrator password. Display controls and gallery writes require either the
+changed web password or a current physical-session token. Network and node
+configuration changes always require the ten-minute physical window opened by
+holding MENU and EXIT together for three seconds.
 
 ## Buttons and operating modes
 
@@ -165,8 +176,8 @@ physical rotary hold, which opens a ten-minute settings window.
 | --- | --- |
 | MENU, GPIO2 | Switch to weather and immediately refresh all data |
 | EXIT, GPIO1 | Open gallery, then advance one image per press |
+| MENU + EXIT, hold 3 s | Open the physical administration/recovery window for 10 minutes |
 | Rotary short click, GPIO5 | Toggle station information page |
-| Rotary hold 2.5 s, GPIO5 | Unlock settings for 10 minutes; open fallback AP if offline |
 | Rotary previous/next, GPIO6/GPIO4 | Change image or remote-sensor page |
 | Restart | Weather by default, or gallery if configured |
 
@@ -204,11 +215,20 @@ Recommended workflow:
 1. Flash the ESP32-C3 installer in desktop Chrome or Edge.
 2. In the Sensor Node Setup form enter its name, sensor labels and home Wi-Fi.
 3. Keep `DHCP + .local` unless the network specifically requires static IPv4.
-4. Click **Configure and download pairing profile**.
-5. The node confirms that configuration was saved to NVS and restarts.
-6. Click **Verify node over USB** to see connection, IP and sensor status.
-7. Import the downloaded `.node.json` file in the station Settings tab.
-8. Save station settings and check the node diagnostic state on the Dashboard.
+4. Click **Write settings and download pairing profile**. The browser first
+   waits for a `hello`/`ready` reply from the firmware and retries after a USB
+   restart before sending credentials.
+5. The node confirms that configuration was saved to NVS and restarts. The
+   browser starts the `.node.json` download and enables **Download pairing
+   profile again** for browsers that block the automatic download.
+6. Click **Verify node over USB** to see connection, IP and sensor status. If
+   the original acknowledgement was lost but NVS was written, verification can
+   recreate the manual profile while the original form values remain open. A
+   short SHA-256 fingerprint is compared first so the browser cannot recreate a
+   profile with a secret belonging to another node.
+7. Import the `.node.json` file in the station Settings tab.
+8. Hold MENU and EXIT for three seconds, use physical unlock or the changed web
+   password, save station settings, and check the node state on the Dashboard.
 
 The profile contains the node ID, hostname, labels and a randomly generated
 256-bit pairing secret. It never contains the home Wi-Fi password.

@@ -14,13 +14,15 @@
 #include <math.h>
 
 namespace {
-constexpr char kFirmwareVersion[] = "4.4.0";
+constexpr char kFirmwareVersion[] = "4.5.0";
+constexpr char kSerialProtocol[] = "epaper-weather-node-usb-v1";
 constexpr int kInsidePin = 4;
 constexpr int kOutsidePin = 5;
 constexpr uint8_t kDhtAttempts = 4;
 constexpr uint32_t kDhtRetryMs = 2200;
 constexpr uint32_t kReconnectMs = 10000;
 constexpr uint32_t kStartupSampleDelayMs = 2500;
+constexpr uint32_t kSerialReadyIntervalMs = 2000;
 constexpr size_t kMaxCommandBytes = 2400;
 constexpr uint8_t kRememberedNonces = 8;
 
@@ -65,9 +67,13 @@ uint32_t lastWifiAttempt = 0;
 uint32_t nextSampleAt = 0;
 uint32_t sampleId = 0;
 uint32_t restartAt = 0;
+uint32_t nextSerialReadyAt = 0;
 String serialBuffer;
 String recentNonces[kRememberedNonces];
 uint8_t nonceCursor = 0;
+
+String toHex(const uint8_t* data, size_t length);
+String secretFingerprint();
 
 String nodeId() {
   const uint64_t mac = ESP.getEfuseMac();
@@ -203,17 +209,20 @@ void addStatusFields(JsonDocument& response) {
   response["rssi"] = WiFi.status() == WL_CONNECTED ? WiFi.RSSI() : 0;
   response["sampleId"] = sampleId;
   response["sampling"] = sampling.active;
+  response["secretFingerprint"] = secretFingerprint();
   response["insideValid"] = inside.valid;
   response["insideFresh"] = inside.fresh;
   response["outsideValid"] = outside.valid;
   response["outsideFresh"] = outside.fresh;
 }
 
-void serialResponse(const bool ok, const char* message,
+void serialResponse(const bool ok, const char* message, const char* reply,
                     const bool includeStatus = true) {
   JsonDocument response;
   response["ok"] = ok;
   response["message"] = message;
+  response["reply"] = reply;
+  response["protocol"] = kSerialProtocol;
   if (includeStatus) addStatusFields(response);
   serializeJson(response, Serial);
   Serial.println();
@@ -241,49 +250,53 @@ void processConfigure(JsonVariantConst data) {
        !parseStaticAddress(data, "gateway", next.gateway) ||
        !parseStaticAddress(data, "subnet", next.subnet) ||
        !parseStaticAddress(data, "dns", next.dns))) {
-    serialResponse(false, "Invalid static IPv4 settings");
+    serialResponse(false, "Invalid static IPv4 settings", "configure");
     return;
   }
   if (!validConfiguration(next)) {
     serialResponse(false,
-                   "Invalid fields, Wi-Fi credentials, secret or network settings");
+                   "Invalid fields, Wi-Fi credentials, secret or network settings",
+                   "configure");
     return;
   }
 
   next.configured = true;
   if (!persist(next)) {
-    serialResponse(false, "NVS write failed");
+    serialResponse(false, "NVS write failed", "configure");
     return;
   }
   config = next;
   serialResponse(true,
-                 "Configuration saved and verified in NVS. The node will restart.");
-  restartAt = millis() + 1200;
+                 "Configuration saved and verified in NVS. The node will restart.",
+                 "configure");
+  restartAt = millis() + 3000;
 }
 
 void processSerial(const String& payload) {
   JsonDocument data;
   if (deserializeJson(data, payload)) {
-    serialResponse(false, "Invalid JSON command");
+    serialResponse(false, "Invalid JSON command", "invalid");
     return;
   }
   const String command = data["command"] | "";
-  if (command == "configure") {
+  if (command == "hello") {
+    serialResponse(true, "ESP32-C3 USB configuration interface ready", "hello");
+  } else if (command == "configure") {
     processConfigure(data.as<JsonVariantConst>());
   } else if (command == "status") {
-    serialResponse(true, "Node status");
+    serialResponse(true, "Node status", "status");
   } else if (command == "factory-reset") {
     Preferences nvs;
     if (nvs.begin("node-settings", false)) {
       nvs.clear();
       nvs.end();
-      serialResponse(true, "Configuration erased. Restarting.", false);
+      serialResponse(true, "Configuration erased. Restarting.", "factory-reset", false);
       restartAt = millis() + 800;
     } else {
-      serialResponse(false, "Could not open NVS");
+      serialResponse(false, "Could not open NVS", "factory-reset");
     }
   } else {
-    serialResponse(false, "Expected command configure, status or factory-reset");
+    serialResponse(false, "Expected command hello, configure, status or factory-reset", "invalid");
   }
 }
 
@@ -298,9 +311,19 @@ void pollSerial() {
       serialBuffer += character;
     } else {
       serialBuffer = "";
-      serialResponse(false, "Serial configuration message too long");
+      serialResponse(false, "Serial configuration message too long", "invalid");
     }
   }
+}
+
+void serviceSerialReadyBeacon() {
+  const uint32_t now = millis();
+  // Unconfigured devices keep announcing indefinitely. Configured devices
+  // announce during startup and whenever a terminal asserts the CDC session.
+  if (config.configured && now > 120000UL && !Serial) return;
+  if ((int32_t)(now - nextSerialReadyAt) < 0) return;
+  nextSerialReadyAt = now + kSerialReadyIntervalMs;
+  serialResponse(true, "ESP32-C3 USB configuration interface ready", "ready");
 }
 
 bool hexNibble(const char c, uint8_t& value) {
@@ -334,6 +357,22 @@ String toHex(const uint8_t* data, const size_t length) {
     result += digits[data[i] & 0x0F];
   }
   return result;
+}
+
+String secretFingerprint() {
+  if (!validSecret(config.secret)) return String();
+  const mbedtls_md_info_t* info =
+      mbedtls_md_info_from_type(MBEDTLS_MD_SHA256);
+  if (info == nullptr) return String();
+  uint8_t digest[32] = {};
+  if (mbedtls_md(info,
+                 reinterpret_cast<const unsigned char*>(config.secret.c_str()),
+                 config.secret.length(), digest) != 0) {
+    return String();
+  }
+  // Twelve hexadecimal characters identify the saved secret without revealing
+  // the secret itself. The browser uses this only to recover a lost profile.
+  return toHex(digest, 6);
 }
 
 bool hmacFor(const String& path, const String& nonce, String& output) {
@@ -578,6 +617,7 @@ void setup() {
   dhtInside.begin();
   dhtOutside.begin();
   nextSampleAt = millis() + kStartupSampleDelayMs;
+  nextSerialReadyAt = millis() + 400;
 
   server.on("/api/v1/readings", HTTP_GET, handleReadings);
   server.on("/api/v1/health", HTTP_GET, handleHealth);
@@ -591,6 +631,7 @@ void setup() {
 
 void loop() {
   pollSerial();
+  serviceSerialReadyBeacon();
   serviceSampling();
 
   if (restartAt != 0 && (int32_t)(millis() - restartAt) >= 0) {

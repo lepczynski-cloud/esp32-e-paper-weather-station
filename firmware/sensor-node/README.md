@@ -1,6 +1,6 @@
 # ESP32-C3 Super Mini dual-DHT11 node
 
-Firmware version **4.4.0** turns an ESP32-C3 Super Mini into a read-only Wi-Fi
+Firmware version **4.5.0** turns an ESP32-C3 Super Mini into a read-only Wi-Fi
 sensor node with two independent DHT11 inputs. Flash the same firmware to every
 node, then give each device its own name and sensor labels through physical USB.
 The node never creates a setup access point.
@@ -23,6 +23,9 @@ pio run -d firmware/sensor-node
 pio run -d firmware/sensor-node -t upload
 ```
 
+Native USB CDC is enabled at boot so the browser can provision and verify the
+node after ESP Web Tools finishes flashing it.
+
 ## USB configuration
 
 Open `https://weather-station.lepczynski.it/#node-setup` in desktop Chrome or
@@ -37,10 +40,21 @@ Enter:
 - DHCP or optional advanced static IPv4 settings.
 
 A random 256-bit device secret is generated in the browser. It is written to
-NVS together with the node configuration. After the node acknowledges a
-successful NVS write, the browser downloads a `.node.json` pairing profile.
-Import that profile in the main station Settings tab. The profile does not
-contain the home Wi-Fi password.
+NVS together with the node configuration. The page repeatedly performs a USB
+handshake while the ESP32-C3 application starts, then retries the configuration
+command until it receives an identified reply.
+
+After the node confirms a successful NVS write, the browser starts a
+`.node.json` pairing-profile download. A **Download pairing profile again**
+button remains enabled in that browser tab in case automatic downloads are
+blocked. The page also keeps the last confirmed profile in session storage.
+
+If the page reports a timeout after the node may already have saved the values,
+press RESET once and choose **Verify node over USB**. Verification can recreate
+the pairing profile from the still-open form and the node's confirmed ID. A
+short SHA-256 fingerprint confirms that the saved node secret matches the
+browser draft before the profile is recreated. The profile does not contain the
+home Wi-Fi password.
 
 The recommended network mode is DHCP. Each node publishes a unique hostname:
 

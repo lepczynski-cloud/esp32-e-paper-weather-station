@@ -6,22 +6,37 @@ device secrets or deployment tokens.
 
 ## Main station
 
-The station generates two different credentials:
+A fresh station uses two distinct initial credentials:
 
-- a WPA2 fallback-AP password,
-- a web administrator password.
+- a per-device eight-digit WPA2 fallback-AP PIN,
+- the documented initial web administrator password `admin`.
+
+The fallback PIN is shown on the e-paper display and is used only to join the
+temporary setup hotspot. The initial web password is intentionally easy for a
+first local setup, but the portal requires it to be replaced before normal
+settings are saved. Once the station has been configured, the unchanged
+default password cannot authorize sensitive writes unless a physical
+administration window is open.
 
 The fallback AP is used for first setup and recovery after a failed home Wi-Fi
 connection. After the station joins home Wi-Fi, the AP closes while the
 management server remains available on the trusted LAN by IP and `.local`
-hostname. A manual long press on a working LAN opens a ten-minute physical
-settings window without starting another AP.
+hostname.
+
+Holding MENU and EXIT together for three seconds opens a ten-minute physical
+administration window. During that window the local page can request a random,
+in-memory browser token. The token permits changing a forgotten administrator
+password without disclosing the old password. It is not stored in NVS and is
+cleared when the window closes or the station restarts.
+
+A firmware-only update preserves credentials already in NVS. It does not reset
+an older administrator password to `admin`.
 
 The read-only Dashboard is intentionally available to local LAN clients without
 administrator credentials. Gallery writes and display controls require HTTP
-Basic Authentication, a custom write header and same-origin validation. Network
-and node configuration changes additionally require the physical ten-minute
-settings window.
+Basic Authentication or the temporary physical token, a custom write header
+and same-origin validation. Network and node configuration changes additionally
+require the physical ten-minute settings window.
 
 HTTP Basic Authentication is not transport encryption. Keep the station on a
 trusted WPA2/WPA3 home or IoT network and do not expose port 80 through router
@@ -44,6 +59,13 @@ filesystem recovery.
 A sensor node never starts a setup AP. Configuration is accepted only over the
 physical USB serial connection. DHCP with a unique `.local` hostname is the
 default; optional static IPv4 can be selected in the advanced setup fields.
+
+The USB protocol uses explicit `hello`, `ready`, `configure` and `status`
+replies. The website retries commands while the native USB interface is
+starting and enables a manual pairing-profile download after a confirmed save
+or verification. A short SHA-256 secret fingerprint must match before a lost
+profile can be reconstructed. The pending pairing draft and last confirmed
+profile are retained only in browser session storage.
 
 Every node receives a separate random 256-bit secret. The station signs
 read-only requests with HMAC-SHA256 using the node ID, path and a one-time

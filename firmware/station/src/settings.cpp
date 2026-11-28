@@ -12,13 +12,11 @@ namespace SettingsStore {
 StationSettings settings;
 
 namespace {
-String randomPassword(const size_t length) {
-  static const char alphabet[] =
-      "ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz23456789";
+String randomNumericPin(const size_t length) {
   String result;
   result.reserve(length);
   for (size_t i = 0; i < length; ++i) {
-    result += alphabet[esp_random() % (sizeof(alphabet) - 1)];
+    result += char('0' + (esp_random() % 10));
   }
   return result;
 }
@@ -124,6 +122,8 @@ String hostname() {
   return value;
 }
 
+bool adminPasswordIsDefault() { return settings.adminPassword == "admin"; }
+
 void begin() {
   settings = StationSettings();
   Preferences store;
@@ -156,16 +156,21 @@ void begin() {
   }
 
   bool generated = false;
-  if (settings.apPassword.length() < 12) {
-    settings.apPassword = randomPassword(14);
+  if (settings.apPassword.length() < 8) {
+    // The fallback hotspot is temporary. A per-device eight-digit PIN is
+    // easier to enter on a phone than the previous long random password.
+    settings.apPassword = randomNumericPin(8);
     generated = true;
   }
-  if (settings.adminPassword.length() < 12) {
-    settings.adminPassword = randomPassword(16);
+  if (settings.adminPassword.isEmpty()) {
+    // Fresh devices start with a documented password, but sensitive writes
+    // still require physical confirmation. The portal clearly asks the owner
+    // to replace this password during initial setup.
+    settings.adminPassword = "admin";
     generated = true;
   }
   if (settings.adminPassword == settings.apPassword) {
-    settings.adminPassword = randomPassword(16);
+    settings.apPassword = randomNumericPin(8);
     generated = true;
   }
   if (generated) save();
@@ -173,7 +178,7 @@ void begin() {
 
 bool save() {
   JsonDocument doc;
-  doc["schema"] = 2;
+  doc["schema"] = 3;
   doc["ssid"] = settings.ssid;
   doc["wifiPassword"] = settings.wifiPassword;
   doc["apPassword"] = settings.apPassword;
@@ -223,6 +228,7 @@ void writePublicJson(JsonDocument& doc) {
   doc["hasWifiPassword"] = !settings.wifiPassword.isEmpty();
   doc["hasApPassword"] = !settings.apPassword.isEmpty();
   doc["hasAdminPassword"] = !settings.adminPassword.isEmpty();
+  doc["adminPasswordDefault"] = adminPasswordIsDefault();
   doc["city"] = settings.city;
   doc["timezone"] = settings.timezone;
   doc["latitude"] = settings.latitude;
@@ -288,8 +294,8 @@ bool applyJson(JsonVariantConst source, String& error) {
 
   const String apPassword = source["apPassword"] | "";
   if (!apPassword.isEmpty()) {
-    if (!printable(apPassword, 63) || apPassword.length() < 12) {
-      error = "Setup Wi-Fi password must be at least 12 characters";
+    if (!printable(apPassword, 63) || apPassword.length() < 8) {
+      error = "Setup Wi-Fi password must be at least 8 characters";
       return false;
     }
     next.apPassword = apPassword;
@@ -297,11 +303,19 @@ bool applyJson(JsonVariantConst source, String& error) {
 
   const String adminPassword = source["adminPassword"] | "";
   if (!adminPassword.isEmpty()) {
-    if (!printable(adminPassword, 64) || adminPassword.length() < 12) {
-      error = "Admin password must be at least 12 characters";
+    if (!printable(adminPassword, 64) || adminPassword.length() < 8) {
+      error = "Admin password must be at least 8 characters";
+      return false;
+    }
+    if (adminPassword == "admin") {
+      error = "Choose a non-default admin password";
       return false;
     }
     next.adminPassword = adminPassword;
+  }
+  if (next.adminPassword == "admin") {
+    error = "Replace the default admin password before saving";
+    return false;
   }
   if (next.apPassword == next.adminPassword) {
     error = "Setup Wi-Fi and admin passwords must be different";
