@@ -20,3 +20,5 @@ __pycache__/
 /firmware/station/data/gallery/
 /web/assets/gallery/
 /web/gallery.json
+/firmware/station/include/generated_portal.h
+/firmware/station/include/generated_gallery.h

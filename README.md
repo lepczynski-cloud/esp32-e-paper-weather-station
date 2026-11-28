@@ -1,135 +1,213 @@
 # ESP32 E-Paper Weather Station
 
-Independent, open-source firmware for the **Elecrow CrowPanel ESP32-S3 5.79-inch
-black-and-white e-paper (792 × 272)** plus reusable ESP32-C3 Super Mini sensor
-nodes. The station shows current weather, forecast and air quality from
-Open-Meteo, alongside a wired DHT11 and up to **eight remote nodes / sixteen
-remote DHT11 readings**. It also has a full-screen monochrome photo gallery.
+Independent open-source firmware for the **Elecrow CrowPanel ESP32-S3
+5.79-inch black-and-white e-paper display, 792 × 272**, together with reusable
+ESP32-C3 Super Mini sensor nodes. The station combines Internet weather data,
+a local DHT11 and up to eight dual-sensor remote nodes. It can also work as an
+offline monochrome picture frame.
 
-**Website & USB installers:** https://weather-station.lepczynski.it/  
+**Project website and USB installers:** https://weather-station.lepczynski.it/  
 **Repository:** https://github.com/lepczynski-cloud/esp32-e-paper-weather-station
 
-> Status: v4.2 source package (C++11 sensor-entry build fix and Python 3.13.3). Cloudflare must first compile and publish the
-> firmwares and images. Real ESP32 hardware flashing, browser installer and
-> runtime behavior have not yet been validated on the physical boards.
+Current source version: **4.3.0**
+
+## What version 4.3 changes
+
+- Physical buttons remain active during first-run setup.
+- MENU immediately returns to weather and starts a refresh.
+- EXIT opens the gallery even before Wi-Fi or weather has been configured.
+- A short rotary click opens the information page.
+- A 2.5-second rotary hold opens the temporary management AP.
+- The management page and ten default pictures are embedded in the application
+  firmware. A missing, empty or damaged LittleFS partition no longer blocks the
+  setup page or the built-in gallery. The firmware also mounts the custom
+  filesystem partition explicitly by its `littlefs` label.
+- The setup AP password and web administrator password are generated
+  independently, stored in NVS and displayed clearly on the setup screen.
+- The local management page is responsive and has Dashboard, Settings, Gallery
+  and Project tabs.
+- The phone dashboard shows current weather, forecast and sensor state and can
+  trigger a refresh or change the device screen.
+- The information and setup screens contain QR codes for the local panel and
+  the public project website. The normal weather screen has no QR code.
+- Configured remote sensor rows remain visible. Failed reads show a crossed
+  sensor symbol and `--`, never `LIVE` or `CACHE` labels.
 
 ## Repository layout
 
 ```text
-firmware/station/       ESP32-S3, e-paper, local DHT11, API, photo gallery, local portal
-firmware/sensor-node/   ESP32-C3, GPIO4/GPIO5 DHT11, static IPv4, USB serial setup
-web/                    Public static project website, USB installer and USB node provisioner
-assets/gallery_sources.json
-                        Ten selected free-use photographic sources
-scripts/prepare_gallery.py
-                        Convert downloaded photos into high-contrast 1-bit images
-scripts/build_pages.sh  Single Cloudflare Pages build pipeline for both firmwares + website
-scripts/pack_firmware.py
-                        Package firmware binaries and four ESP Web Tools manifests
-scripts/validate_project.py
-                        Offline project and generated-artifact validation
-PHOTO_CREDITS.md        Authors, source links and rights for all ten photographs
-THIRD_PARTY_NOTICES.md, SECURITY.md, LICENSE
+firmware/station/       ESP32-S3 station, e-paper, local sensor, gallery, portal
+firmware/sensor-node/   Generic ESP32-C3 node with two DHT11 inputs
+web/                    Public static website, installers and USB provisioner
+assets/                 Credited source-photo list for the default gallery
+scripts/                Static-site build, validation and firmware packaging
+PHOTO_CREDITS.md        Image authors, source pages and usage terms
+SECURITY.md             Local-network and credential guidance
+THIRD_PARTY_NOTICES.md  Library, service and photo notices
 ```
 
-There is **no GitHub Actions workflow**, `wrangler.jsonc`, deployment tokens or
-Cloudflare configuration file in this repository. Connect the repository to
-Cloudflare Pages and use `bash scripts/build_pages.sh` as the build command,
-with `dist` as the output folder. Publishing, building and hosting are handled
-by Cloudflare, while GitHub holds the source only.
+## Hardware and wiring
 
-The repository's `.python-version` selects **Python 3.13.3** for Cloudflare
-Pages builds. No `PYTHON_VERSION` environment variable is required in the
-Cloudflare dashboard. Use the **Pages build image v3**.
+### Main station
 
-**v4.2 build fix:** The ESP32 compilation uses a C++11-compatible initializer
-for configured sensor rows in `node_client.cpp` and explicit construction of
-button definitions in `main.cpp`. This fixes the Cloudflare compiler errors
-about assigning brace-enclosed initializer lists to `NodeClient::Entry`.
-
-
-## Parts used and exact wiring
-
-**Main unit:** Elecrow CrowPanel ESP32-S3 5.79-inch, resolution 792 × 272,
-dual SSD1683 e-paper driver, 8 MB flash, 8 MB PSRAM, USB supply, plus one
-external **DHT11 module**. The e-paper and buttons are integrated on the board.
+- Elecrow CrowPanel ESP32-S3 5.79-inch black-and-white e-paper display
+- 8 MB flash and PSRAM configuration used by the board
+- One external DHT11 breakout module at the station
+- USB power
 
 | Main ESP32-S3 | Function |
 | --- | --- |
-| GPIO8 | DHT11 DATA |
-| 3V3 / GND | DHT11 power and ground |
-| GPIO12 / GPIO11 | E-paper SPI SCK / MOSI |
+| GPIO8 | Local DHT11 DATA |
+| 3V3 / GND | Local DHT11 power |
+| GPIO12 / GPIO11 | E-paper SCK / MOSI |
 | GPIO45 / GPIO46 | E-paper CS / DC |
 | GPIO47 / GPIO48 | E-paper reset / busy |
-| GPIO7 | E-paper power switch |
-| GPIO2 | MENU (weather) |
-| GPIO1 | EXIT (photo gallery) |
-| GPIO5 | Rotary click (info / long-hold AP) |
-| GPIO4 / GPIO6 | Rotary direction inputs |
+| GPIO7 | E-paper power |
+| GPIO2 | MENU, weather and immediate refresh |
+| GPIO1 | EXIT, gallery and next picture |
+| GPIO5 | Rotary click, info page or long-hold AP |
+| GPIO6 / GPIO4 | Rotary previous / next |
 
-**Remote unit:** ESP32-C3 Super Mini with two DHT11 breakout modules and a
-5 V USB power supply for the C3. Sensors use 3.3 V (not 5 V on GPIO data).
+### Remote ESP32-C3 node
 
-| ESP32-C3 | First DHT11 | Second DHT11 |
+Each ESP32-C3 Super Mini can serve two independent DHT11 modules.
+
+| ESP32-C3 | DHT11 #1 | DHT11 #2 |
 | --- | --- | --- |
 | 3V3 | VCC | VCC |
 | GND | GND | GND |
 | GPIO4 | DATA | not connected |
 | GPIO5 | not connected | DATA |
 
-Bare 4-pin DHT11 devices need an individual 4.7–10 kΩ pull-up from each
-DATA line to 3V3. Three-pin sensor modules usually already have the resistor.
-Keep the outside sensor in a shaded, ventilated, rain-protected housing; a
-DHT11 is not a waterproof professional weather probe. Sensor breakout LEDs can
-optionally be desoldered or isolated to avoid constant illumination.
+A bare four-pin DHT11 needs its own 4.7–10 kΩ pull-up between DATA and 3V3.
+Many three-pin breakout boards already contain the resistor and a power LED.
+The LED can be electrically disconnected if constant illumination is not
+wanted. Never join the two DATA wires. Keep an outdoor sensor shaded,
+ventilated and protected from direct rain.
 
-The two data GPIOs must **never be connected to each other**. Disconnect power
-before changing wiring. See the [Elecrow hardware pin reference](https://www.elecrow.com/wiki/CrowPanel_ESP32_E-paper_5.79-inch_HMI_Display.html).
+## Build locally with CLion and PlatformIO
 
-## Two firmware projects in one Git repository
+Open each `platformio.ini` as a separate CLion project.
 
-Open `firmware/station/platformio.ini` or
-`firmware/sensor-node/platformio.ini` separately in CLion/PlatformIO.
+The default photo sources are downloaded and converted before the station is
+compiled:
 
 ```sh
-# Main e-paper station
+python3 -m pip install Pillow==11.3.0
+python3 scripts/prepare_gallery.py
+python3 scripts/embed_station_assets.py
+
 pio run -d firmware/station
 pio run -d firmware/station -t upload
 
-# First build the downloaded photo gallery (internet needed)
-python3 -m pip install Pillow==11.3.0
-python3 scripts/prepare_gallery.py
-pio run -d firmware/station -t uploadfs
-
-# Generic dual-DHT11 ESP32-C3 (one firmware for any number of nodes)
 pio run -d firmware/sensor-node
 pio run -d firmware/sensor-node -t upload
 ```
 
-**IMPORTANT:** New station releases use a custom 8 MB flash partition table
-and LittleFS. When migrating from v3, back up configuration and custom images,
-then perform a full flash plus LittleFS upload, not an app-only update.
+The station's PlatformIO pre-build hook regenerates the embedded portal and
+gallery headers. `prepare_gallery.py` must be run first in a fresh local clone.
+`scripts/build_pages.sh` performs both steps for the hosted build.
 
-## Remote node setup: static IPv4 over USB, never AP
+A full first installation uses the custom 8 MB partition table. An application
+update preserves NVS and the existing LittleFS gallery. The built-in portal
+and default gallery are part of the application binary and do not depend on a
+separate `uploadfs` operation.
 
-The **C3 does not enable a Wi-Fi setup hotspot**, and it does not request a
-DHCP address. If it is not configured, it waits for a JSON configuration
-command over its physical USB serial connection while Wi-Fi stays off.
+## First startup and local management
 
-1. Open the public website's **Node setup** section in desktop Chrome or Edge.
-2. Fill in the node name (`Greenhouse`, `Garage`, etc.), the two sensor labels,
-   Wi-Fi credentials, a **unique static IP**, gateway, subnet, DNS and API key.
-   The form never transmits those credentials to the site server.
-3. Connect the C3 via USB and flash the sensor-node firmware from the site's
-   ESP Web Tools installer, or flash the same firmware with PlatformIO.
-4. Close the flasher/Serial Monitor, reconnect or reset USB if needed, then
-   click **Write settings via USB** on the website. Grant browser serial-port
-   permission. The C3 validates the settings, saves NVS and restarts.
-5. Add the **same IP, API user and password**, node name and two sensor labels
-   to the main station's local web settings. Repeat with a different static IP
-   for each additional C3.
+On first startup the station creates:
 
-Example, **only if your router uses the `192.168.100.0/24` network**:
+```text
+SSID: Epaper-Setup-XXXXXX
+Setup Wi-Fi password: generated per device
+Web username: admin
+Web password: a different generated password
+Management URL: http://192.168.4.1/
+```
+
+Both passwords and two QR codes are shown on the e-paper setup page. Connect a
+phone or computer to the setup AP, open the URL and authenticate with the web
+username and **web password**, not the AP password.
+
+After configuration, the AP is off by default. Hold the rotary push button for
+about 2.5 seconds to open it again for 10 minutes. A short click shows the
+information page with firmware version, home-network IP, location, intervals,
+node count and QR codes. It does not disclose stored home Wi-Fi or node API
+passwords.
+
+### Local phone panel
+
+The embedded page is designed for desktop and mobile browsers:
+
+- **Dashboard:** current weather, forecast, local and remote sensors, device
+  mode, last error and gallery position.
+- **Controls:** refresh weather and sensors, show weather, show gallery,
+  previous/next picture and show the information page.
+- **Settings:** home Wi-Fi, location, timezone, refresh intervals, boot mode,
+  separate setup and administrator passwords, and up to eight remote nodes.
+- **Gallery:** upload, convert, delete and restore images.
+- **Project:** version, device ID, project links and QR code.
+
+The page is embedded in flash, so the former
+`{"error":"Portal filesystem unavailable"}` failure cannot occur merely
+because LittleFS was not uploaded.
+
+### Why the local panel uses HTTP
+
+The panel is intentionally served only from a temporary WPA2-protected AP and
+is not intended for public exposure. HTTPS on a local IP would require an
+embedded device certificate. A self-signed certificate is not trusted by a
+normal phone and produces a browser security warning unless its CA is manually
+installed. The project therefore keeps the short-lived local HTTP panel,
+separates the AP and administrator passwords, checks request origin and write
+headers, and closes the configured AP after 10 minutes. Never expose it by
+port forwarding, a public tunnel or public reverse proxy.
+
+## Buttons and operating modes
+
+| Control | Action |
+| --- | --- |
+| MENU, GPIO2 | Switch to weather and immediately refresh all data |
+| EXIT, GPIO1 | Open gallery, then advance one image per press |
+| Rotary short click, GPIO5 | Toggle station information page |
+| Rotary hold 2.5 s, GPIO5 | Open/reopen setup AP and show credentials |
+| Rotary previous/next, GPIO6/GPIO4 | Change image or remote-sensor page |
+| Restart | Weather by default, or gallery if configured |
+
+The gallery works without home Wi-Fi, Internet access or a mounted LittleFS
+partition. Images change every 30 minutes by default. The interval is editable.
+
+## Weather and update cycle
+
+The station uses Open-Meteo for current weather, forecast, precipitation
+probability and air quality. No API key is required for eligible use under the
+provider's current terms. Pressure shown on the display comes from the weather
+service, not from a physical local barometer.
+
+Default cycle:
+
+1. Read the local DHT11, with up to four attempts and 2.2-second spacing.
+2. Enable Wi-Fi.
+3. Synchronize time when required.
+4. Fetch current weather, forecast, rain probability and air quality.
+5. Query every enabled ESP32-C3 node.
+6. Retry a remote node up to three times before marking its readings missing.
+7. Store the last valid online weather in NVS.
+8. Refresh the e-paper.
+9. Turn station Wi-Fi off until the next scheduled cycle, unless always-on mode
+   was explicitly enabled.
+
+Default intervals are 60 minutes for weather, 60 minutes for sensors and 30
+minutes for gallery rotation.
+
+## Multiple ESP32-C3 sensor nodes
+
+The same firmware is used for greenhouse, garage, garden or other nodes. A C3
+never starts a setup AP and never requests DHCP. Its name, sensor labels,
+unique static IPv4 address, gateway, subnet, DNS, home Wi-Fi and API password
+are provisioned over physical USB from the public website.
+
+Example for a `192.168.100.0/24` LAN only:
 
 | Node | Static address | Sensor labels |
 | --- | --- | --- |
@@ -137,108 +215,41 @@ Example, **only if your router uses the `192.168.100.0/24` network**:
 | Garage | `192.168.100.61` | Room / Attic |
 | Garden | `192.168.100.62` | North / South |
 
-The gateway must match **your** router (e.g., `192.168.100.1`) and addresses
-must be unused and ideally excluded from the router's DHCP lease range to
-avoid conflicts. A static address must be within the same subnet as the
-router. Duplicate addresses will cause network issues.
+Choose unused addresses in your own subnet and preferably keep them outside the
+router's DHCP allocation range. Add the same IP, API user/password and labels
+to the station Settings tab.
 
-The node offers just two authenticated, read-only local endpoints:
+The station calls:
 
-```sh
-curl -u station:YOUR_NODE_API_PASSWORD http://192.168.100.60/api/v1/health
-curl -u station:YOUR_NODE_API_PASSWORD http://192.168.100.60/api/v1/readings
+```text
+GET http://NODE_IP/api/v1/readings
 ```
 
-Each request triggers up to four DHT11 reads with 2.2-second retries. Results
-are cached for 30 seconds to avoid repeated measurements during a brief HTTP
-retry. The C3 remains connected to trusted 2.4 GHz Wi-Fi, with Wi-Fi modem
-sleep enabled, waiting for the main station to request data. There is no MQTT
-broker, cloud intermediary, or remote configuration API.
+using HTTP Basic Authentication inside the trusted LAN. A node performs up to
+four DHT11 attempts, caches the resulting sample for 30 seconds, and uses Wi-Fi
+modem sleep while waiting for the next request. It exposes only authenticated
+health and reading endpoints, with no remote network-configuration route.
 
-### Station local settings and access point
+## Default gallery and image rights
 
-On the main station's **first startup**, an AP `Epaper-Setup-XXXXXX` opens with
-an automatically generated password displayed on the e-paper screen. Connect
-to the AP and open `http://192.168.4.1` with Basic Auth username `admin` and
-the shown password. Configure Wi-Fi, location, timezone, refresh intervals,
-remote-node IPs/labels/passwords and image gallery.
+Cloudflare downloads ten selected Unsplash photographs during the build,
+converts them to high-contrast one-bit 792 × 272 EPD frames and embeds them in
+the station application. Subjects include a hacker scene, electric guitar,
+Colosseum, Tokyo, Mount Fuji, Earth, a cat, lighthouse, racing cars and the
+Moon. The source photographs are not committed to Git. Credits and terms are
+listed in [PHOTO_CREDITS.md](PHOTO_CREDITS.md).
 
-After setup, the AP is **off** by default. Hold the rotary button for about
-**2.5 seconds** to open it again for **10 minutes**. A **short rotary click**
-shows an information screen instead of starting an AP. The information page
-shows project URL, last assigned IP, SSID, city, time zone, update intervals,
-uptime and number of configured nodes, but does not show stored passwords.
+Users can upload additional JPG, PNG or WebP files through the local panel.
+Conversion takes place in the browser and the one-bit result is stored locally
+in LittleFS. Up to 30 images are supported.
 
-The station portal configures which nodes to request and how to label them.
-It intentionally **does not write Wi-Fi credentials or network settings to a
-remote C3 over unencrypted HTTP**. Change a C3's actual static IP by connecting
-its USB cable and running the site's USB provisioner again, then update the
-corresponding station entry. This reduces exposure of credentials on the LAN.
+## License and provenance
 
-## Buttons, screen and missing readings
+The station source is GPL-3.0-only because it links to GxEPD2. The standalone
+ESP32-C3 node source is MIT licensed in `firmware/sensor-node/LICENSE`. Photos
+retain their upstream usage terms.
 
-| Control | Action |
-| --- | --- |
-| MENU / GPIO2 | Return to weather and immediately refresh weather + sensors |
-| EXIT / GPIO1 | Enter gallery, then next picture on each subsequent press |
-| Rotary short click / GPIO5 | Show/hide project + IP + configuration info page |
-| Rotary hold 2.5 s / GPIO5 | Open local Wi-Fi configuration AP for ten minutes |
-| Rotary left/right / GPIO4, GPIO6 | Cycle photos or pages of remote sensors |
-| Restart | Weather mode by default (gallery boot is configurable) |
-
-Sensor measurements are displayed in bordered rows distinct from the weather
-forecast. **All enabled/configured sensor labels remain visible**, regardless
-of connectivity. A failed reading displays a crossed-out sensor icon and `--`
-where its value would appear, not a status label, an invented 0 °C, or an
-outdated cached reading. The main station tries HTTP up to three times per
-node; each C3 retries each DHT11 up to four times.
-
-The main unit separately reads local GPIO8 DHT11 (up to four attempts), fetches
-Open-Meteo current weather + up to eight forecast points + air quality, queries
-all configured remote nodes and renders the e-paper. Default intervals are
-**60 min weather**, **60 min sensors** and **30 min photo carousel**, all
-editable. It can turn Wi-Fi off between updates, keeping the last valid online
-weather in NVS if an API request fails. **Pressure is from the weather API**, not
-a local barometer.
-
-## Real photo gallery
-
-Ten curated photographs from Unsplash (hacker, electric guitar, Colosseum,
-cyberpunk Tokyo, Mount Fuji, Earth, cat, lighthouse, race cars and the Moon)
-are **downloaded at Cloudflare build time**, not invented or copied from a
-demo. They are auto-cropped, contrast enhanced and converted using
-Floyd–Steinberg dithering to one-bit 792 × 272 `.epd` images, with matching
-WebP previews. Credits and licensing are in [PHOTO_CREDITS.md](PHOTO_CREDITS.md).
-They are **not CC0**. The source photographs are not committed to Git to keep
-the repository small.
-
-To create the same files locally (internet access required):
-
-```sh
-python3 -m pip install Pillow==11.3.0
-python3 scripts/prepare_gallery.py
-```
-
-The station's local portal can also convert JPG/PNG/WebP to one bit and upload
-or delete them (up to 30 images). Auto-advance defaults to every 30 minutes.
-
-## License and security
-
-The main station source is GPL-3.0-only because it uses GPLv3 GxEPD2. The
-separate, non-linked C3 node source is MIT; check `firmware/sensor-node/LICENSE`.
-Photos retain their original Unsplash License, and the website credits them.
-The code is designed independently for known Elecrow hardware pinouts; it
-contains no Elecrow demonstration firmware, bitmap, icon or font files.
-Public repositories do not automatically grant permission to copy sample code.
-See [SECURITY.md](SECURITY.md) and [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md).
-
-Keep these devices on a trusted WPA2/WPA3 local network. The node API uses
-**HTTP Basic Auth without TLS**. Neither C3 nor station should be made
-accessible through port forwarding, Cloudflare Tunnel or the public internet.
-Open-Meteo's no-key free API has separate non-commercial conditions and data
-attribution requirements. Check the service terms for your intended use.
-
-**Build note:** Project structure, JavaScript and gallery conversion have been
-checked statically, but full ESP32 PlatformIO compilation and on-device tests
-have not been performed in the current environment. The first Cloudflare build
-and first physical flash are the integration checkpoints.
+The firmware is an independent implementation for the documented hardware
+pinout. It does not redistribute Elecrow example source files, demo bitmaps,
+icons or fonts. See [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md) and
+[SECURITY.md](SECURITY.md).

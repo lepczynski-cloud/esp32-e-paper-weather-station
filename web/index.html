@@ -422,7 +422,7 @@
        Gallery when you want it
       </h3>
       <p>
-       Ten real free-use photographs, converted to high-contrast 1-bit art. Add your own photos in the local browser settings and let them change every 30 minutes.
+       Ten real free-use photographs are embedded in firmware, so picture mode works without Internet or LittleFS. Add your own images in the local mobile-friendly panel.
       </p>
      </article>
      <article class="feature-card">
@@ -690,7 +690,7 @@ GPIO5 &boxh; DATA on DHT11 #2</pre>
         </esp-web-install-button>
        </div>
        <small>
-        Fresh install writes the new partition table and gallery. Firmware-only update preserves the filesystem, but only when upgrading from this partition layout.
+        Fresh install writes the partition table and a LittleFS image. The firmware-only update is suitable for v4.2 and later, preserves NVS and custom pictures, and can rebuild the default gallery from the application binary.
        </small>
       </article>
       <article class="installer-card">
@@ -751,7 +751,7 @@ GPIO5 &boxh; DATA on DHT11 #2</pre>
        <strong>
         First boot:
        </strong>
-       the ESP32-S3 station opens its own temporary setup Wi-Fi on first use. Later hold its rotary button for 2.5 seconds to reopen that access point for ten minutes. ESP32-C3 nodes never open an AP: provision them over USB from this website, using Web Serial. No Wi-Fi passwords are sent to this public web server.
+       the ESP32-S3 displays a generated AP password and a different generated web-admin password. Its responsive local panel shows current data, settings, gallery controls and project QR codes. Later hold the rotary button for 2.5 seconds to reopen the AP for ten minutes. ESP32-C3 nodes never open an AP: provision them over USB from this website. No Wi-Fi passwords are sent to this public web server.
       </p>
      </div>
      <div class="build-status" id="buildStatus" role="status">

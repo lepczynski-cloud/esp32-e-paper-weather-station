@@ -29,6 +29,7 @@ fi
 # Free-use source photos are downloaded during Cloudflare builds and transformed
 # to fixed-size, high contrast monochrome EPD1 and website preview files.
 "$PYTHON_BIN" scripts/prepare_gallery.py
+"$PYTHON_BIN" scripts/embed_station_assets.py
 "$PYTHON_BIN" scripts/validate_project.py --gallery-ready
 
 "$PIO" run -d firmware/station -e crowpanel_579

@@ -79,7 +79,7 @@ bool fetch(WeatherSnapshot& data, String& error) {
   JsonArrayConst times = document["hourly"]["time"].as<JsonArrayConst>();
   JsonArrayConst temperatures = document["hourly"]["temperature_2m"].as<JsonArrayConst>();
   JsonArrayConst probabilities = document["hourly"]["precipitation_probability"].as<JsonArrayConst>();
-  if (!isfinite(temp) || wmo < 0 || times.size() < 8 || temperatures.size() < 8) {
+  if (!isfinite(temp) || wmo < 0 || times.size() < 22 || temperatures.size() < 22) {
     error = "Incomplete forecast from Open-Meteo";
     return false;
   }

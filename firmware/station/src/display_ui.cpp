@@ -12,10 +12,12 @@
 #include <SPI.h>
 #include <math.h>
 #include <stdio.h>
+#include <qrcode.h>
 
 #include "app_config.h"
 #include "board_pins.h"
 #include "node_client.h"
+#include "project_info.h"
 #include "settings.h"
 
 namespace {
@@ -59,6 +61,45 @@ void printCentered(const int16_t left, const int16_t right,
   display.getTextBounds(text, 0, baseline, &x1, &y1, &w, &h);
   const int16_t x = left + ((right - left) - static_cast<int16_t>(w)) / 2 - x1;
   printText(x, baseline, text);
+}
+
+bool drawQr(const char* content, const int16_t left, const int16_t top,
+            const int16_t maxPixels) {
+  if (content == nullptr || *content == '\0') return false;
+  constexpr uint8_t version = 4;
+  const uint16_t bufferSize = qrcode_getBufferSize(version);
+  uint8_t* modules = static_cast<uint8_t*>(malloc(bufferSize));
+  if (modules == nullptr) return false;
+
+  QRCode code;
+  const int8_t result =
+      qrcode_initText(&code, modules, version, ECC_LOW, content);
+  if (result < 0) {
+    free(modules);
+    return false;
+  }
+
+  constexpr int16_t quiet = 2;
+  const int16_t moduleCount = code.size + quiet * 2;
+  const int16_t scale = maxPixels / moduleCount;
+  if (scale < 1) {
+    free(modules);
+    return false;
+  }
+
+  const int16_t actual = moduleCount * scale;
+  display.fillRect(left, top, actual, actual, GxEPD_WHITE);
+  display.drawRect(left, top, actual, actual, GxEPD_BLACK);
+  for (uint8_t y = 0; y < code.size; ++y) {
+    for (uint8_t x = 0; x < code.size; ++x) {
+      if (!qrcode_getModule(&code, x, y)) continue;
+      display.fillRect(left + (x + quiet) * scale,
+                       top + (y + quiet) * scale, scale, scale,
+                       GxEPD_BLACK);
+    }
+  }
+  free(modules);
+  return true;
 }
 
 // Adafruit GFX FreeMono fonts used by this project are ASCII-only. Draw the
@@ -280,29 +321,32 @@ void drawDetails(const WeatherSnapshot& weather, const SensorReading& localSenso
   display.drawLine(kTableLeft, 7, kTableLeft, 185, GxEPD_BLACK);
   setFont(&FreeMonoBold9pt7b);
   printText(lx, 19, "SENSORS");
-  const uint8_t pages = (NodeClient::readingCount + 2) / 3;
+  // Four remote rows fit next to the weather panel, so the common setup
+  // with two dual-sensor nodes is visible on one screen. Larger installations
+  // can still be paged with the rotary control.
+  const uint8_t pages = (NodeClient::readingCount + 3) / 4;
   if (pages > 1) {
     char hint[15];
     snprintf(hint, sizeof(hint), "%u/%u", (sensorPage % pages) + 1, pages);
     setFont(&FreeMono9pt7b);
     printText(743, 20, hint);
   }
-  display.drawLine(lx, 27, 788, 27, GxEPD_BLACK);
+  display.drawLine(lx, 25, 788, 25, GxEPD_BLACK);
   // The physically connected station sensor always gets its own strong border.
-  display.drawRoundRect(500, 32, 289, 35, 5, GxEPD_BLACK);
-  display.drawRoundRect(501, 33, 287, 33, 4, GxEPD_BLACK);
-  printTrimmedLabel(lx + 7, 54, "LOCAL");
-  printSensorValue(643, 57, localSensor);
+  display.drawRoundRect(500, 29, 289, 30, 5, GxEPD_BLACK);
+  display.drawRoundRect(501, 30, 287, 28, 4, GxEPD_BLACK);
+  printTrimmedLabel(lx + 7, 49, "LOCAL");
+  printSensorValue(643, 52, localSensor);
 
-  const uint8_t start = pages > 0 ? (sensorPage % pages) * 3 : 0;
-  for (uint8_t shown = 0; shown < 3; ++shown) {
+  const uint8_t start = pages > 0 ? (sensorPage % pages) * 4 : 0;
+  for (uint8_t shown = 0; shown < 4; ++shown) {
     const uint8_t entryIndex = start + shown;
     if (entryIndex >= NodeClient::readingCount) break;
     const auto& entry = NodeClient::readings[entryIndex];
-    const int16_t y = 72 + shown * 37;
-    display.drawRoundRect(502, y, 285, 33, 4, GxEPD_BLACK);
-    printTrimmedLabel(lx + 6, y + 22, entry.name);
-    printSensorValue(643, y + 25, entry.reading);
+    const int16_t y = 62 + shown * 29;
+    display.drawRoundRect(502, y, 285, 26, 4, GxEPD_BLACK);
+    printTrimmedLabel(lx + 6, y + 18, entry.name);
+    printSensorValue(643, y + 21, entry.reading);
   }
 }
 
@@ -394,7 +438,67 @@ void renderGallery(const uint8_t* bitmap) {
   display.hibernate();
 }
 
-void renderInfo(const String& lastIp, uint32_t uptimeMinutes) {
+void renderInfo(const String& lastIp, const uint32_t uptimeMinutes,
+                const bool portalActive) {
+  display.init(0, firstDisplayRefresh, 10, false);
+  firstDisplayRefresh = false;
+  display.setRotation(AppConfig::kDisplayRotation);
+  display.setFullWindow();
+  display.firstPage();
+  do {
+    display.fillScreen(GxEPD_WHITE);
+    const StationSettings& cfg = SettingsStore::settings;
+
+    setFont(&FreeMonoBold18pt7b);
+    printText(20, 38, "STATION INFORMATION");
+    display.drawLine(20, 49, 775, 49, GxEPD_BLACK);
+
+    setFont(&FreeMonoBold9pt7b);
+    printText(22, 76, "VERSION");
+    printText(22, 103, "HOME IP");
+    printText(22, 130, "LOCATION");
+    printText(22, 157, "REFRESH");
+    printText(22, 184, "NODES");
+    printText(22, 211, "PANEL");
+
+    char line[110] = {};
+    setFont(&FreeMono9pt7b);
+    snprintf(line, sizeof(line), "%s | uptime %lum", ProjectInfo::kVersion,
+             static_cast<unsigned long>(uptimeMinutes));
+    printText(148, 76, line);
+    printText(148, 103,
+              lastIp.isEmpty() ? "not connected" : lastIp.c_str());
+    snprintf(line, sizeof(line), "%s | %.4f,%.4f", cfg.city.c_str(),
+             cfg.latitude, cfg.longitude);
+    printText(148, 130, line);
+    snprintf(line, sizeof(line), "weather %um | sensors %um | pictures %um",
+             cfg.weatherMinutes, cfg.sensorMinutes, cfg.galleryMinutes);
+    printText(148, 157, line);
+    snprintf(line, sizeof(line), "%u remote nodes | local DHT11",
+             cfg.nodeCount);
+    printText(148, 184, line);
+    printText(148, 211,
+              portalActive ? "OPEN at 192.168.4.1"
+                           : "hold knob 2.5s to open AP");
+
+    display.drawLine(20, 224, 525, 224, GxEPD_BLACK);
+    setFont(&FreeMono9pt7b);
+    printText(22, 249, "Click back | MENU weather | EXIT gallery");
+
+    drawQr(ProjectInfo::kPortalUrl, 542, 55, 112);
+    drawQr(ProjectInfo::kProjectUrl, 670, 55, 112);
+    setFont(&FreeMono9pt7b);
+    printCentered(540, 662, 186, "PANEL");
+    printCentered(666, 788, 186, "PROJECT");
+    printCentered(535, 788, 217, "Scan after opening the setup AP");
+    printCentered(535, 788, 241, "PROJECT WEBSITE");
+  } while (display.nextPage());
+  display.hibernate();
+}
+
+void renderSetup(const String& ssid, const String& apPassword,
+                 const String& adminUser, const String& adminPassword,
+                 const String& portalUrl, const String& projectUrl) {
   display.init(0, firstDisplayRefresh, 10, false);
   firstDisplayRefresh = false;
   display.setRotation(AppConfig::kDisplayRotation);
@@ -403,53 +507,35 @@ void renderInfo(const String& lastIp, uint32_t uptimeMinutes) {
   do {
     display.fillScreen(GxEPD_WHITE);
     setFont(&FreeMonoBold18pt7b);
-    printText(24, 45, "WEATHER STATION");
-    display.drawLine(24, 57, 770, 57, GxEPD_BLACK);
-    const StationSettings& cfg = SettingsStore::settings;
-    setFont(&FreeMonoBold9pt7b);
-    printText(26, 91, "PROJECT");
-    printText(26, 121, "NETWORK");
-    printText(26, 151, "CITY / TZ");
-    printText(26, 181, "REFRESH");
-    printText(26, 211, "SENSORS");
-    setFont(&FreeMono9pt7b);
-    printText(195, 83, "github.com/lepczynski-cloud/");
-    printText(195, 103, "esp32-e-paper-weather-station");
-    char line[100];
-    snprintf(line, sizeof(line), "%s  |  IP %s", cfg.ssid.c_str(),
-             lastIp.isEmpty() ? "not connected" : lastIp.c_str());
-    printText(195, 121, line);
-    snprintf(line, sizeof(line), "%s | %s", cfg.city.c_str(), cfg.timezone.c_str());
-    printText(195, 151, line);
-    snprintf(line, sizeof(line), "weather %um | sensors %um | images %um",
-             cfg.weatherMinutes, cfg.sensorMinutes, cfg.galleryMinutes);
-    printText(195, 181, line);
-    snprintf(line, sizeof(line), "local DHT11 + %u remote nodes (%u slots) | uptime %lum",
-             cfg.nodeCount, uint16_t(cfg.nodeCount * 2), (unsigned long)uptimeMinutes);
-    printText(195, 211, line);
-    display.drawLine(24, 228, 770, 228, GxEPD_BLACK);
-    setFont(&FreeMono9pt7b);
-    printText(26, 254, "CLICK: back   HOLD 2.5s: Wi-Fi setup AP (10 min)");
-  } while (display.nextPage());
-  display.hibernate();
-}
+    printText(18, 37, "DEVICE SETUP");
+    display.drawLine(18, 48, 775, 48, GxEPD_BLACK);
 
-void renderSetup(const String& ssid, const String& password, const String& address) {
-  display.init(0, firstDisplayRefresh, 10, false);
-  firstDisplayRefresh = false;
-  display.setRotation(AppConfig::kDisplayRotation);
-  display.setFullWindow();
-  display.firstPage();
-  do {
-    display.fillScreen(GxEPD_WHITE);
-    setFont(&FreeMonoBold12pt7b);
-    printText(40, 48, "DEVICE CONFIGURATION");
-    setFont(&FreeMono12pt7b);
-    printText(40, 105, String("Wi-Fi: " + ssid).c_str());
-    printText(40, 147, String("Password: " + password).c_str());
-    printText(40, 190, String("Open: http://" + address).c_str());
+    setFont(&FreeMonoBold9pt7b);
+    printText(20, 77, "SETUP WI-FI");
+    printText(20, 109, "WI-FI PASS");
+    printText(20, 141, "WEB USER");
+    printText(20, 173, "WEB PASS");
+    printText(20, 205, "OPEN");
+
     setFont(&FreeMono9pt7b);
-    printText(40, 234, "Login: admin   |   HOLD rotary 2.5s to open settings");
+    printText(160, 77, ssid.c_str());
+    printText(160, 109, apPassword.c_str());
+    printText(160, 141, adminUser.c_str());
+    printText(160, 173, adminPassword.c_str());
+    printText(160, 205, portalUrl.c_str());
+
+    display.drawLine(18, 220, 520, 220, GxEPD_BLACK);
+    setFont(&FreeMono9pt7b);
+    printText(20, 245, "AP PASS and WEB PASS are different");
+    printText(20, 266, "EXIT gallery | MENU weather | hold knob setup");
+
+    drawQr(portalUrl.c_str(), 542, 54, 112);
+    drawQr(projectUrl.c_str(), 670, 54, 112);
+    setFont(&FreeMono9pt7b);
+    printCentered(540, 662, 185, "PANEL");
+    printCentered(666, 788, 185, "PROJECT");
+    printCentered(535, 788, 215, "Management and project QR codes");
+    printCentered(535, 788, 240, "Hold rotary to show this page again");
   } while (display.nextPage());
   display.hibernate();
 }

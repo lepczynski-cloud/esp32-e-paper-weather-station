@@ -8,6 +8,7 @@ but does not redistribute files from Elecrow's example code or image demos.
 | [GxEPD2](https://github.com/ZinggJM/GxEPD2) 1.6.8 | E-paper driver | GPLv3 |
 | [Adafruit GFX](https://github.com/adafruit/Adafruit-GFX-Library) | Fonts/graphics | BSD |
 | [ArduinoJson](https://github.com/bblanchon/ArduinoJson) 7.4.2 | JSON | MIT |
+| [QRCode](https://github.com/ricmoo/QRCode) 0.0.1 | On-device QR generation | MIT |
 | [Adafruit DHT](https://github.com/adafruit/DHT-sensor-library) 1.4.7 | DHT11 | MIT |
 | [Adafruit Unified Sensor](https://github.com/adafruit/Adafruit_Sensor) 1.1.15 | Sensor library dependency | Apache-2.0 |
 | [Arduino-ESP32](https://github.com/espressif/arduino-esp32) | ESP32 Arduino framework | LGPL + component licenses |

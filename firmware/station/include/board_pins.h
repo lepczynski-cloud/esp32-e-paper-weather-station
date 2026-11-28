@@ -20,9 +20,10 @@ constexpr int8_t kDhtData = 8;
 }  // namespace BoardPins
 
 namespace ButtonPins {
-constexpr int8_t kWeather = 2;  // MENU (active low)
-constexpr int8_t kGallery = 1;  // EXIT (active low)
-constexpr int8_t kInfo = 5;     // Rotary press (short: info, hold: AP)
-constexpr int8_t kPrevious = 4; // Rotary down
-constexpr int8_t kNext = 6;     // Rotary up
-}
+// All controls are active low and use the ESP32 internal pull-up.
+constexpr int8_t kWeather = 2;   // MENU button
+constexpr int8_t kGallery = 1;   // EXIT button
+constexpr int8_t kInfo = 5;      // Rotary push button
+constexpr int8_t kPrevious = 6;  // Rotary PRV / up
+constexpr int8_t kNext = 4;      // Rotary NEXT / down
+}  // namespace ButtonPins

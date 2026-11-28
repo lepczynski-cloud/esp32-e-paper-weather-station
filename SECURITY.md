@@ -1,42 +1,62 @@
 # Security notes
 
-This project intentionally keeps firmware and secrets separate. The public
-static Cloudflare website and browser install manifests do not contain SSIDs,
-passwords or tokens. The generic ESP32-C3 firmware boots unconfigured; **no
-Wi-Fi AP is created by a C3, even if its Wi-Fi connection fails**. Each C3 is
-provisioned physically using USB and the browser Web Serial API. Its static IP
-and credentials are stored locally in NVS.
+This project keeps public source code and local secrets separate. The static
+Cloudflare website, browser installers and manifests do not contain SSIDs,
+passwords or deployment tokens.
 
-The weather station opens a WPA2 configuration AP on its first boot or on an
-explicit **2.5-second rotary-button hold**, then closes the configuration
-window after ten minutes. It uses a random setup password shown on the device.
-Administrative writes require HTTP Basic Auth and a custom request header,
-with an origin check. This helps with cross-site attacks but does not provide
-transport encryption.
+## Main station
 
-C3 endpoints only support authenticated read-only `health` and `readings`.
-They use HTTP Basic authentication without TLS. **Keep both boards on a
-trusted WPA2/WPA3 LAN** and never publish port 80 via router forwarding,
-Cloudflare Tunnel, VPN sharing, public reverse proxy, or a public DNS record.
-Use distinct strong API passwords for different nodes. There is no remote C3
-network reconfiguration endpoint because plaintext HTTP would disclose secrets.
+On first boot, or after an explicit 2.5-second rotary-button hold, the station
+opens a WPA2 setup AP. It generates and stores two different credentials:
 
-Before assigning a static IPv4 address, verify your subnet and router gateway,
-then choose an unused IP outside your DHCP range. Duplicate IPs can break
-connectivity. Lost Wi-Fi does not cause a node to expose an AP automatically.
-Restore a nonfunctional node's configuration by connecting its USB cable and
-sending a new serial configuration from the website.
+- the AP Wi-Fi password,
+- the web administrator password.
 
-The custom ESP32 partition layout stores settings in local NVS and images in
-LittleFS. A full factory reflash can erase that data, depending on the flashing
-option. Back up settings before changing partition layouts. Physical access
-to ESP32 flash may permit recovery of data unless flash encryption is enabled.
+Both are displayed only on the physical e-paper setup page and serial log. The
+configured AP closes after 10 minutes. Administrative writes require HTTP Basic
+Authentication, a custom write header and same-origin validation.
 
-The gallery downloads free-use photographs from a third party during builds.
-The source URLs and permissions are recorded in `PHOTO_CREDITS.md`; none of
-the photographs are automatically licensed as CC0. Review the upstream image
-and API terms before commercial redistribution.
+The local panel currently uses HTTP, not HTTPS. A device-local HTTPS server at
+`192.168.4.1` would normally use a self-signed certificate, which phones do not
+trust without manually installing a CA. Do not treat Basic Auth as transport
+encryption. Use the panel only through its temporary WPA2 AP and never expose
+port 80 through forwarding, a public DNS record, Cloudflare Tunnel or a public
+reverse proxy.
 
-Report security vulnerabilities privately through GitHub Security Advisories
-when the repository is created. Do not include passwords, serial logs with
-credentials or private LAN topology in public issue reports.
+The management HTML and default gallery are embedded in the application. A
+missing LittleFS image cannot replace the portal with an unauthenticated error
+page. LittleFS is used for local custom images and may be formatted when mount
+recovery is required.
+
+## ESP32-C3 nodes
+
+A sensor node never starts a setup AP and never uses DHCP. It is provisioned
+over physical USB serial with a private static IPv4 address and unique API
+password. Its HTTP service exposes authenticated read-only health and readings
+routes. There is no remote endpoint for changing Wi-Fi, static IP or API
+credentials.
+
+Keep all devices on a trusted WPA2/WPA3 LAN. Use distinct strong API passwords
+for nodes. Never forward a node's HTTP port to the Internet. Reconfigure a node
+by connecting its USB cable and using the website's local Web Serial tool.
+
+Before assigning a static address, verify the router gateway and subnet, choose
+an unused address, and preferably exclude that address from the DHCP pool.
+Duplicate IPv4 addresses can disrupt both devices.
+
+## Stored data and physical access
+
+Station settings, Wi-Fi credentials and node credentials are stored in ESP32
+NVS. User images are stored in LittleFS. A factory erase removes them. Physical
+access to flash can permit data recovery unless ESP32 secure boot and flash
+encryption are separately configured.
+
+## Build-time images
+
+The gallery build downloads credited source photographs from third parties.
+Sources and terms are recorded in `PHOTO_CREDITS.md`. The photographs are not
+automatically CC0 and retain their upstream conditions.
+
+Report vulnerabilities through GitHub Security Advisories after repository
+publication. Never include real passwords, private network topology or serial
+logs containing credentials in public issues.

@@ -2,6 +2,7 @@
 #include <Arduino.h>
 #include <WiFi.h>
 #include <time.h>
+
 #include "app_config.h"
 #include "board_pins.h"
 #include "display_ui.h"
@@ -9,24 +10,22 @@
 #include "local_sensor.h"
 #include "node_client.h"
 #include "portal.h"
+#include "project_info.h"
+#include "runtime_state.h"
 #include "settings.h"
 #include "weather_cache.h"
 #include "weather_service.h"
 
 namespace {
-WeatherSnapshot weather {};
-SensorReading local = SensorData::invalidReading();
-String lastConnectedIp;
-bool galleryMode = false;
-bool infoMode = false;
-int imageIndex = 0;
-uint8_t sensorPage = 0;
-uint32_t nextWeather = 0, nextSensors = 0, nextPhoto = 0;
-bool isUpdating = false;
+uint32_t nextWeather = 0;
+uint32_t nextSensors = 0;
+uint32_t nextPhoto = 0;
 
 constexpr uint32_t kHoldApMs = 2500;
+constexpr uint32_t kDebounceMs = 55;
+
 struct Button {
-  explicit Button(uint8_t gpio) : pin(gpio) {}
+  explicit Button(const uint8_t gpio) : pin(gpio) {}
   uint8_t pin;
   bool stableHigh = true;
   bool rawHigh = true;
@@ -34,73 +33,138 @@ struct Button {
   uint32_t downAt = 0;
   bool holdFired = false;
 };
-// Explicit constructors keep button initialization compatible with gnu++11.
-Button buttons[] = {Button(ButtonPins::kWeather), Button(ButtonPins::kGallery),
-                    Button(ButtonPins::kInfo), Button(ButtonPins::kPrevious),
-                    Button(ButtonPins::kNext)};
+
+Button buttons[] = {
+    Button(ButtonPins::kWeather), Button(ButtonPins::kGallery),
+    Button(ButtonPins::kInfo), Button(ButtonPins::kPrevious),
+    Button(ButtonPins::kNext)};
 
 bool connectWifi() {
-  if (WiFi.status() == WL_CONNECTED) return true;
-  if (SettingsStore::settings.ssid.isEmpty()) return false;
-  WiFi.setHostname("epaper-weather-station");
-  WiFi.mode(WIFI_STA);
-  WiFi.setAutoReconnect(false);
-  WiFi.begin(SettingsStore::settings.ssid.c_str(), SettingsStore::settings.wifiPassword.c_str());
-  const uint32_t start = millis();
-  while (WiFi.status() != WL_CONNECTED && millis() - start < AppConfig::kWifiConnectTimeoutMs)
-    delay(200);
+  if (SettingsStore::settings.ssid.isEmpty()) {
+    RuntimeState::lastError = "Home Wi-Fi is not configured";
+    return false;
+  }
+
   if (WiFi.status() == WL_CONNECTED) {
-    WiFi.setSleep(true);
-    lastConnectedIp = WiFi.localIP().toString();
-    Serial.printf("Weather station IP: %s (RSSI %d)\n", lastConnectedIp.c_str(), WiFi.RSSI());
+    RuntimeState::lastConnectedIp = WiFi.localIP().toString();
     return true;
   }
-  Serial.println("Wi-Fi unavailable; keeping last valid forecast if present");
-  return false;
+
+  WiFi.setHostname("epaper-weather-station");
+  WiFi.mode(Portal::active() ? WIFI_AP_STA : WIFI_STA);
+  WiFi.setAutoReconnect(false);
+  WiFi.begin(SettingsStore::settings.ssid.c_str(),
+             SettingsStore::settings.wifiPassword.c_str());
+
+  const uint32_t startedAt = millis();
+  while (WiFi.status() != WL_CONNECTED &&
+         millis() - startedAt < AppConfig::kWifiConnectTimeoutMs) {
+    Portal::loop();
+    delay(100);
+  }
+
+  if (WiFi.status() != WL_CONNECTED) {
+    RuntimeState::lastError = "Home Wi-Fi connection failed";
+    Serial.println("Wi-Fi unavailable; cached weather remains visible");
+    return false;
+  }
+
+  WiFi.setSleep(true);
+  RuntimeState::lastConnectedIp = WiFi.localIP().toString();
+  RuntimeState::lastError = "";
+  Serial.printf("Weather station IP: %s (RSSI %d dBm)\n",
+                RuntimeState::lastConnectedIp.c_str(), WiFi.RSSI());
+  return true;
 }
+
 void syncTimeIfNeeded() {
   static bool synced = false;
   static uint32_t lastSync = 0;
   if (synced && millis() - lastSync < 86400000UL) return;
-  configTzTime(SettingsStore::settings.timezone.c_str(), AppConfig::kNtpServer1, AppConfig::kNtpServer2);
+
+  configTzTime(SettingsStore::settings.timezone.c_str(),
+               AppConfig::kNtpServer1, AppConfig::kNtpServer2);
   struct tm current {};
-  const uint32_t start = millis();
-  while (!getLocalTime(&current, 250) && millis() - start < AppConfig::kTimeSyncTimeoutMs) delay(80);
-  if (time(nullptr) > 1000000000) { synced = true; lastSync = millis(); }
+  const uint32_t startedAt = millis();
+  while (!getLocalTime(&current, 250) &&
+         millis() - startedAt < AppConfig::kTimeSyncTimeoutMs) {
+    Portal::loop();
+    delay(50);
+  }
+  if (time(nullptr) > 1000000000) {
+    synced = true;
+    lastSync = millis();
+  }
 }
+
 void closeWifi() {
   if (Portal::active() || SettingsStore::settings.wifiAlwaysOn) return;
   WiFi.disconnect(true, false);
   WiFi.mode(WIFI_OFF);
-  Serial.println("Weather station Wi-Fi OFF until next update");
+  Serial.println("Weather station Wi-Fi OFF until the next update");
 }
+
 void showInfo() {
-  if (Portal::active()) return;
-  DisplayUi::renderInfo(lastConnectedIp, millis() / 60000UL);
+  DisplayUi::renderInfo(RuntimeState::lastConnectedIp, millis() / 60000UL,
+                        Portal::active());
 }
+
 void showGallery() {
   const int count = Gallery::count();
-  if (count < 1) { Serial.println("Gallery is empty. Add images in the local portal."); return; }
-  imageIndex = ((imageIndex % count) + count) % count;
-  uint8_t* bitmap = static_cast<uint8_t*>(ps_malloc(Gallery::kPayloadBytes));
-  if (!bitmap) bitmap = static_cast<uint8_t*>(malloc(Gallery::kPayloadBytes));
-  if (bitmap && Gallery::load(imageIndex, bitmap, Gallery::kPayloadBytes))
+  if (count < 1) {
+    RuntimeState::lastError = "Gallery is empty";
+    Serial.println("Gallery is empty");
+    return;
+  }
+
+  RuntimeState::imageIndex =
+      ((RuntimeState::imageIndex % count) + count) % count;
+  uint8_t* bitmap =
+      static_cast<uint8_t*>(ps_malloc(Gallery::kPayloadBytes));
+  if (bitmap == nullptr) {
+    bitmap = static_cast<uint8_t*>(malloc(Gallery::kPayloadBytes));
+  }
+
+  if (bitmap != nullptr &&
+      Gallery::load(RuntimeState::imageIndex, bitmap,
+                    Gallery::kPayloadBytes)) {
     DisplayUi::renderGallery(bitmap);
-  else Serial.println("Failed to load gallery image");
+    RuntimeState::lastError = "";
+  } else {
+    RuntimeState::lastError = "Could not load gallery image";
+    Serial.println(RuntimeState::lastError);
+  }
   free(bitmap);
-  nextPhoto = millis() + uint32_t(SettingsStore::settings.galleryMinutes) * 60000UL;
+
+  nextPhoto = millis() +
+              uint32_t(SettingsStore::settings.galleryMinutes) * 60000UL;
 }
+
 void showWeather() {
-  if (!Portal::active() && !galleryMode && !infoMode)
-    DisplayUi::render(weather, local, sensorPage);
+  DisplayUi::render(RuntimeState::weather, RuntimeState::localSensor,
+                    RuntimeState::sensorPage);
 }
-void refresh(bool weatherDue, bool sensorsDue) {
-  if (isUpdating || Portal::needsSetup() || Portal::active()) return;
-  isUpdating = true;
+
+void showCurrentMode() {
+  if (RuntimeState::infoMode) {
+    showInfo();
+  } else if (RuntimeState::galleryMode) {
+    showGallery();
+  } else {
+    showWeather();
+  }
+}
+
+void refresh(const bool weatherDue, const bool sensorsDue) {
+  if (RuntimeState::isUpdating) return;
+  RuntimeState::isUpdating = true;
+
   if (sensorsDue) {
     const SensorReading sample = LocalSensor::readWithRetries();
-    local = sample.valid ? sample : SensorData::invalidReading();
+    RuntimeState::localSensor =
+        sample.valid ? sample : SensorData::invalidReading();
   }
+
   const bool online = connectWifi();
   if (online) {
     syncTimeIfNeeded();
@@ -108,128 +172,238 @@ void refresh(bool weatherDue, bool sensorsDue) {
       WeatherSnapshot fetched;
       String error;
       if (WeatherService::fetch(fetched, error)) {
-        weather = fetched;
-        WeatherCache::save(weather);
-      } else Serial.println(String("Weather update failed: ") + error);
+        RuntimeState::weather = fetched;
+        WeatherCache::save(RuntimeState::weather);
+        RuntimeState::lastError = "";
+      } else {
+        RuntimeState::lastError = String("Weather update failed: ") + error;
+        Serial.println(RuntimeState::lastError);
+      }
     }
     if (sensorsDue) NodeClient::refresh();
   } else if (sensorsDue) {
-    // Keep configured slots visible with a missing-data indicator.
     NodeClient::refreshOffline();
   }
-  if (weatherDue) nextWeather = millis() + uint32_t(SettingsStore::settings.weatherMinutes) * 60000UL;
-  if (sensorsDue) nextSensors = millis() + uint32_t(SettingsStore::settings.sensorMinutes) * 60000UL;
+
+  if (weatherDue) {
+    nextWeather = millis() +
+                  uint32_t(SettingsStore::settings.weatherMinutes) * 60000UL;
+  }
+  if (sensorsDue) {
+    nextSensors = millis() +
+                  uint32_t(SettingsStore::settings.sensorMinutes) * 60000UL;
+  }
+
+  RuntimeState::lastRefreshCompletedMs = millis();
   closeWifi();
-  showWeather();
-  isUpdating = false;
+  RuntimeState::isUpdating = false;
+
+  if (!RuntimeState::galleryMode && !RuntimeState::infoMode) showWeather();
 }
-void onButtonPress(int index) {
-  if (Portal::needsSetup()) return;
+
+void switchToWeather(const bool forceRefresh) {
+  RuntimeState::galleryMode = false;
+  RuntimeState::infoMode = false;
+  if (forceRefresh) {
+    refresh(true, true);
+  } else {
+    showWeather();
+  }
+}
+
+void switchToGallery(const bool advance) {
+  RuntimeState::infoMode = false;
+  if (!RuntimeState::galleryMode) {
+    RuntimeState::galleryMode = true;
+    RuntimeState::imageIndex = 0;
+  } else if (advance) {
+    ++RuntimeState::imageIndex;
+  }
+  showGallery();
+}
+
+void toggleInfo() {
+  RuntimeState::infoMode = !RuntimeState::infoMode;
+  if (RuntimeState::infoMode) {
+    showInfo();
+  } else if (RuntimeState::galleryMode) {
+    showGallery();
+  } else {
+    showWeather();
+  }
+}
+
+void changeSelection(const int direction) {
+  RuntimeState::infoMode = false;
+  if (RuntimeState::galleryMode) {
+    RuntimeState::imageIndex += direction;
+    showGallery();
+    return;
+  }
+
+  const uint8_t pages = (NodeClient::readingCount + 3) / 4;
+  if (pages == 0) return;
+  if (direction < 0) {
+    RuntimeState::sensorPage =
+        (RuntimeState::sensorPage + pages - 1) % pages;
+  } else {
+    RuntimeState::sensorPage = (RuntimeState::sensorPage + 1) % pages;
+  }
+  showWeather();
+}
+
+void onButtonPress(const int index) {
   switch (index) {
-    case 0: // MENU: go back to weather, force weather + sensors refresh.
-      galleryMode = false;
-      infoMode = false;
-      Portal::stopWindow();
-      refresh(true, true);
+    case 0:  // MENU: weather mode and an immediate refresh.
+      switchToWeather(true);
       break;
-    case 1: // EXIT: enter gallery or advance to the next picture.
-      infoMode = false;
-      if (!galleryMode) { galleryMode = true; imageIndex = 0; }
-      else ++imageIndex;
-      Portal::stopWindow();
-      showGallery();
+    case 1:  // EXIT: gallery mode, then next image.
+      switchToGallery(true);
       break;
-    case 2: // Short rotary click: device & project information, not settings.
-      infoMode = !infoMode;
-      if (infoMode) showInfo();
-      else if (galleryMode) showGallery();
-      else showWeather();
+    case 2:  // Short rotary click: information page.
+      toggleInfo();
       break;
-    case 3:
-    case 4:
-      if (Portal::active()) break;
-      if (galleryMode) {
-        imageIndex += index == 3 ? -1 : 1;
-        infoMode = false;
-        showGallery();
-      } else {
-        const uint8_t pages = (NodeClient::readingCount + 2) / 3;
-        if (pages > 0) {
-          sensorPage = (sensorPage + (index == 3 ? pages - 1 : 1)) % pages;
-          infoMode = false;
-          showWeather();
-        }
-      }
+    case 3:  // Rotary DOWN / previous.
+      changeSelection(-1);
+      break;
+    case 4:  // Rotary UP / next.
+      changeSelection(1);
+      break;
+    default:
       break;
   }
 }
+
 void pollButtons() {
   for (int index = 0; index < 5; ++index) {
-    Button& b = buttons[index];
+    Button& button = buttons[index];
     const uint32_t now = millis();
-    const bool high = digitalRead(b.pin) == HIGH;
-    if (high != b.rawHigh) { b.rawHigh = high; b.rawChanged = now; }
-    if (now - b.rawChanged >= 55 && b.stableHigh != b.rawHigh) {
-      b.stableHigh = b.rawHigh;
+    const bool high = digitalRead(button.pin) == HIGH;
+
+    if (high != button.rawHigh) {
+      button.rawHigh = high;
+      button.rawChanged = now;
+    }
+
+    const uint32_t debounceMs = index >= 3 ? 18 : kDebounceMs;
+    if (now - button.rawChanged >= debounceMs &&
+        button.stableHigh != button.rawHigh) {
+      button.stableHigh = button.rawHigh;
       if (!high) {
-        b.downAt = now;
-        b.holdFired = false;
+        button.downAt = now;
+        button.holdFired = false;
         if (index != 2) onButtonPress(index);
-      } else if (index == 2 && !b.holdFired) {
+      } else if (index == 2 && !button.holdFired) {
         onButtonPress(index);
       }
     }
-    if (index == 2 && !b.stableHigh && !b.holdFired &&
-        now - b.downAt >= kHoldApMs) {
-      b.holdFired = true;
-      infoMode = false;
-      Portal::enableWindow(); // AP only on explicit 2.5 s hold or first setup.
+
+    if (index == 2 && !button.stableHigh && !button.holdFired &&
+        now - button.downAt >= kHoldApMs) {
+      button.holdFired = true;
+      RuntimeState::infoMode = true;
+      Portal::enableWindow();
     }
   }
 }
-} // namespace
+
+void processPortalAction() {
+  switch (Portal::takeAction()) {
+    case Portal::Action::kRefresh:
+      switchToWeather(true);
+      break;
+    case Portal::Action::kShowWeather:
+      switchToWeather(false);
+      break;
+    case Portal::Action::kShowGallery:
+      switchToGallery(false);
+      break;
+    case Portal::Action::kNextImage:
+      switchToGallery(true);
+      break;
+    case Portal::Action::kPreviousImage:
+      if (!RuntimeState::galleryMode) {
+        RuntimeState::galleryMode = true;
+        RuntimeState::infoMode = false;
+      }
+      --RuntimeState::imageIndex;
+      showGallery();
+      break;
+    case Portal::Action::kShowInfo:
+      RuntimeState::infoMode = true;
+      showInfo();
+      break;
+    case Portal::Action::kNone:
+    default:
+      break;
+  }
+}
+}  // namespace
 
 void setup() {
   Serial.begin(115200);
   delay(400);
-  Serial.println("ESP32-S3 E-Paper Weather Station v4.2");
+  Serial.printf("ESP32-S3 E-Paper Weather Station v%s\n",
+                ProjectInfo::kVersion);
+
   SettingsStore::begin();
   setenv("TZ", SettingsStore::settings.timezone.c_str(), 1);
   tzset();
+
   Gallery::begin();
-  WeatherService::reset(weather);
-  if (WeatherCache::load(weather))
-    snprintf(weather.city, sizeof(weather.city), "%s", SettingsStore::settings.city.c_str());
+  WeatherService::reset(RuntimeState::weather);
+  if (WeatherCache::load(RuntimeState::weather)) {
+    snprintf(RuntimeState::weather.city, sizeof(RuntimeState::weather.city),
+             "%s", SettingsStore::settings.city.c_str());
+  }
+
   LocalSensor::begin();
   DisplayUi::begin();
-  for (auto& b : buttons) {
-    pinMode(b.pin, INPUT_PULLUP);
-    b.stableHigh = b.rawHigh = digitalRead(b.pin) == HIGH;
+
+  for (Button& button : buttons) {
+    pinMode(button.pin, INPUT_PULLUP);
+    button.stableHigh = button.rawHigh = digitalRead(button.pin) == HIGH;
   }
+
   NodeClient::refreshOffline();
   Portal::begin();
-  if (Portal::needsSetup()) { Portal::enableWindow(); return; }
-  galleryMode = SettingsStore::settings.bootGallery;
-  delay(AppConfig::kDhtStartupDelayMs);
-  if (galleryMode) showGallery();
-  else refresh(true, true);
-}
-void loop() {
-  const bool wasActive = Portal::active();
-  Portal::loop();
-  if (wasActive && !Portal::active()) {
-    if (galleryMode) showGallery();
-    else if (infoMode) showInfo();
-    else showWeather();
+
+  if (Portal::needsSetup()) {
+    Portal::enableWindow();
+    return;
   }
+
+  RuntimeState::galleryMode = SettingsStore::settings.bootGallery;
+  delay(AppConfig::kDhtStartupDelayMs);
+  if (RuntimeState::galleryMode) {
+    showGallery();
+  } else {
+    refresh(true, true);
+  }
+}
+
+void loop() {
+  const bool portalWasActive = Portal::active();
+  Portal::loop();
+  processPortalAction();
   pollButtons();
-  if (!Portal::needsSetup() && !Portal::active()) {
-    const uint32_t now = millis();
+
+  if (portalWasActive && !Portal::active()) showCurrentMode();
+
+  const uint32_t now = millis();
+  if (RuntimeState::galleryMode &&
+      (int32_t)(now - nextPhoto) >= 0 && !RuntimeState::isUpdating) {
+    ++RuntimeState::imageIndex;
+    showGallery();
+  }
+
+  if (!Portal::active() && !Portal::needsSetup() &&
+      !RuntimeState::galleryMode && !RuntimeState::infoMode &&
+      !RuntimeState::isUpdating) {
     const bool dueWeather = (int32_t)(now - nextWeather) >= 0;
     const bool dueSensors = (int32_t)(now - nextSensors) >= 0;
-    if (!galleryMode && (dueWeather || dueSensors) && !isUpdating)
-      refresh(dueWeather, dueSensors);
-    if (galleryMode && (int32_t)(now - nextPhoto) >= 0) { ++imageIndex; showGallery(); }
+    if (dueWeather || dueSensors) refresh(dueWeather, dueSensors);
   }
+
   delay(20);
 }

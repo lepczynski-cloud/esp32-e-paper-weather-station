@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-only
 #pragma once
+
 #include <Arduino.h>
 #include <ArduinoJson.h>
 #include "app_config.h"
@@ -17,6 +18,7 @@ struct NodeConfig {
 struct StationSettings {
   String ssid = "";
   String wifiPassword = "";
+  String apPassword = "";
   String adminPassword = "";
   String city = "Poznan";
   String timezone = AppConfig::kTimeZone;
@@ -39,4 +41,4 @@ void writePublicJson(JsonDocument& doc);
 bool applyJson(JsonVariantConst src, String& error);
 String deviceId();
 String setupSSID();
-}
+}  // namespace SettingsStore
