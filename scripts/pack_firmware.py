@@ -22,7 +22,7 @@ def execute(arguments):
     subprocess.run(list(map(str,arguments)),check=True)
 
 
-def bundle(name, build, chip, flash_size, fs=None, version='4.5.0', python=sys.executable):
+def bundle(name, build, chip, flash_size, fs=None, version='4.6.0', python=sys.executable):
     boot=build/'bootloader.bin'
     part=build/'partitions.bin'
     app=build/'firmware.bin'

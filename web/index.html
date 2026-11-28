@@ -492,14 +492,7 @@
         ESP32-S3 &middot; E-PAPER
        </small>
       </div>
-      <div class="network-stems">
-       <span>
-       </span>
-       <span>
-       </span>
-       <span>
-       </span>
-      </div>
+      <div class="network-stems" aria-hidden="true"></div>
       <div class="network-row">
        <div class="network-card">
         <span class="n-icon">
@@ -791,19 +784,19 @@ GPIO5 &boxh; DATA on DHT11 #2</pre>
         <button class="btn secondary" disabled id="downloadNodeProfile" type="button">Download pairing profile again</button>
        </div>
       </form>
-      <p class="setup-status" id="nodeSetupStatus" role="status">Fill in the form before flashing. After installation, close any Serial Monitor, select the ESP32-C3 USB port again and write the settings. The configurator identifies the weather-node firmware, retries the same port twice and starts a <code>.node.json</code> download. The pairing secret and labels stay in this browser tab, and a manual download button remains available after a successful configuration or verification.</p>
+      <p class="setup-status" id="nodeSetupStatus" role="status">Fill in the form before flashing. After installation, close any Serial Monitor, select the ESP32-C3 USB port again and write the settings. The configurator identifies the weather-node firmware without toggling the ESP32-C3 reset lines, supports native USB CDC and USB-to-UART variants, retries the selected port and starts a <code>.node.json</code> download. The pairing secret and labels stay in this browser tab, and a manual download button remains available after a successful configuration or verification.</p>
      </div>
      <div class="setup-steps">
       <h3>What happens</h3>
       <ol>
        <li><strong>Flash</strong> the common ESP32-C3 firmware. It contains no home Wi-Fi password and never creates a setup hotspot.</li>
-       <li><strong>Configure by USB.</strong> Close any Serial Monitor first. The browser identifies the weather-node protocol, sends the values directly to the board, automatically reopens the same port once if startup is delayed, and accepts success only after the node confirms the NVS write.</li>
+       <li><strong>Configure by USB.</strong> Close any Serial Monitor first. The browser identifies the weather-node protocol without changing DTR/RTS, sends the values directly to the board, retries an authorised matching port if startup is delayed, and accepts success only after the node confirms the NVS write.</li>
        <li><strong>Import the downloaded profile</strong> in the weather station Settings tab. If the automatic download is blocked, use <em>Download pairing profile again</em>. The file contains the node ID, hostname, labels and a unique HMAC secret, but never the home Wi-Fi password.</li>
        <li><strong>Verify.</strong> The USB status check reports whether configuration exists, Wi-Fi connected, an IP was assigned and each DHT11 has produced a fresh sample.</li>
       </ol>
       <p>The node measures both DHT11 sensors in the background and serves the cached result immediately. Requests from the station are authenticated with HMAC-SHA256; the secret itself is not transmitted over Wi-Fi.</p>
       <p>Use a trusted home or IoT network that allows local clients to communicate. A typical isolated guest network can block the station, phone and nodes from seeing one another.</p>
-      <p class="subtle">Web Serial works only from a secure HTTPS page in desktop Chrome or Edge. USB provisioning and profile generation happen locally in your browser.</p>
+      <p class="subtle">Web Serial works only from a secure HTTPS page in desktop Chrome or Edge. USB provisioning and profile generation happen locally in your browser. Select the normal application serial port, not a port left in download mode.</p>
      </div>
     </div>
    </section>

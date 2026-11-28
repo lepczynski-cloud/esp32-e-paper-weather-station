@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Offline project and generated-asset checks for release 4.5."""
+"""Offline project and generated-asset checks for release 4.6."""
 from __future__ import annotations
 
 import json
@@ -8,7 +8,7 @@ import struct
 import sys
 
 ROOT = pathlib.Path(__file__).resolve().parents[1]
-VERSION = "4.5.0"
+VERSION = "4.6.0"
 
 
 def require(text: str, fragment: str, message: str) -> None:
@@ -40,6 +40,10 @@ def check() -> None:
     require(node, "secretFingerprint", "Node pairing fingerprint is missing")
     require(node, "serviceSerialReadyBeacon()", "USB ready beacon service is missing")
     require(node, "pollSerial()", "Sensor node USB provisioning is missing")
+    require(node, "pollSerial(Serial0", "UART0 provisioning fallback is missing")
+    require(node, "Serial0.begin(115200)", "UART0 must be initialised")
+    require(node, "Serial.setRxBufferSize(4096)", "Native USB RX buffer is too small")
+    require(node, "Serial0.setRxBufferSize(4096)", "UART0 RX buffer is too small")
     require(node, "WiFi.reconnect()", "Sensor node reconnect logic is missing")
     require(node, 'response["reply"]', "USB replies must identify the command")
     assert 'server.on("/api/config"' not in node
@@ -125,11 +129,20 @@ def check() -> None:
     require(public_setup, "for (let attempt = 1; attempt <= 2", "Automatic USB reopen retry is missing")
     require(public_setup, "command: 'hello'", "USB node handshake is missing")
     require(public_setup, "retryEveryMs", "USB command retry logic is missing")
+    assert "await port.setSignals" not in public_setup, "Web Serial must not toggle ESP32-C3 DTR/RTS"
+    require(public_setup, "refreshedAuthorisedPort", "USB re-enumeration recovery is missing")
+    require(public_setup, "serialTimeoutDetail", "USB diagnostic output is missing")
+    require(public_setup, "writeSerialFrame", "Chunked USB command writer is missing")
+    require(public_setup, "const chunkSize = 64", "USB frames must be chunked")
     require(public_setup, "command: 'status'", "USB node verification is missing")
     require(public_setup, "useStatic", "DHCP/static selector support is missing")
     require(public_setup, "randomSecret", "Per-node secret generation is missing")
     public_html = (ROOT / "web/index.html").read_text()
     require(public_html, 'id="downloadNodeProfile"', "Manual profile download button is missing")
+    require(public_html, 'class="network-stems" aria-hidden="true"', "Corrected architecture connector is missing")
+    public_css = (ROOT / "web/style.css").read_text()
+    require(public_css, ".network-stems:before", "Architecture centre stem is missing")
+    assert "border-left:2px solid #67958a;border-right:2px solid #67958a" not in public_css
 
     station_sources = "\n".join(
         path.read_text() for path in (ROOT / "firmware/station/src").glob("*.cpp")
@@ -144,6 +157,8 @@ def check() -> None:
     require(station_ini, "prebuild_assets.py", "Embedded asset prebuild is missing")
     require(node_ini, "esp32-c3-devkitm-1", "Wrong sensor-node target")
     require(node_ini, "ARDUINO_USB_CDC_ON_BOOT=1", "ESP32-C3 native USB CDC must start on boot")
+    require(node_ini, "monitor_dtr = 0", "PlatformIO monitor must not assert DTR")
+    require(node_ini, "monitor_rts = 0", "PlatformIO monitor must not assert RTS")
 
     sources = json.loads((ROOT / "assets/gallery_sources.json").read_text())
     assert len(sources) == 10 and len({item["name"] for item in sources}) == 10

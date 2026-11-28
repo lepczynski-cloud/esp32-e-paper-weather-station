@@ -9,10 +9,23 @@ picture gallery.
 **Project website and USB installers:** https://weather-station.lepczynski.it/  
 **Repository:** https://github.com/lepczynski-cloud/esp32-e-paper-weather-station
 
-Current source version: **4.5.0**
+Current source version: **4.6.0**
 
-## What version 4.5 changes
+## What version 4.6 changes
 
+- The browser configurator no longer changes DTR or RTS after opening an
+  ESP32-C3 serial port. On native USB Serial/JTAG those signals can control
+  reset and boot mode, so toggling them could leave a correctly flashed board
+  in the ROM downloader instead of the weather-node application.
+- Sensor-node firmware now accepts provisioning commands through both native
+  USB CDC and UART0. This supports common ESP32-C3 Super Mini variants as well
+  as compatible boards that place a USB-to-UART bridge behind the USB socket.
+- USB timeout messages include recent serial output and recognise the ROM
+  download-mode message, making it clear when RESET must be pressed without
+  holding BOOT. Configuration frames are sent in small chunks and both receive
+  buffers are enlarged to avoid losing longer Wi-Fi and pairing settings.
+- The website architecture graphic now uses one centred vertical connector and
+  one horizontal branch rather than three misleading vertical lines.
 - ESP32-C3 USB setup now waits for an explicit firmware handshake and retries
   commands after native USB restarts. A delayed boot no longer immediately
   becomes a generic timeout.
@@ -216,8 +229,8 @@ Recommended workflow:
 2. In the Sensor Node Setup form enter its name, sensor labels and home Wi-Fi.
 3. Keep `DHCP + .local` unless the network specifically requires static IPv4.
 4. Click **Write settings and download pairing profile**. The browser first
-   waits for a `hello`/`ready` reply from the firmware and retries after a USB
-   restart before sending credentials.
+   waits for a `hello`/`ready` reply from the firmware without toggling DTR/RTS,
+   then retries the authorised matching port before sending credentials.
 5. The node confirms that configuration was saved to NVS and restarts. The
    browser starts the `.node.json` download and enables **Download pairing
    profile again** for browsers that block the automatic download.

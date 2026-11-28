@@ -3,7 +3,7 @@
 
 namespace ProjectInfo {
 constexpr char kName[] = "ESP32 E-Paper Weather Station";
-constexpr char kVersion[] = "4.5.0";
+constexpr char kVersion[] = "4.6.0";
 constexpr char kProjectUrl[] = "https://weather-station.lepczynski.it/";
 constexpr char kRepositoryUrl[] =
     "https://github.com/lepczynski-cloud/esp32-e-paper-weather-station";

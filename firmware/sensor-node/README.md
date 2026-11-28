@@ -1,6 +1,6 @@
 # ESP32-C3 Super Mini dual-DHT11 node
 
-Firmware version **4.5.0** turns an ESP32-C3 Super Mini into a read-only Wi-Fi
+Firmware version **4.6.0** turns an ESP32-C3 Super Mini into a read-only Wi-Fi
 sensor node with two independent DHT11 inputs. Flash the same firmware to every
 node, then give each device its own name and sensor labels through physical USB.
 The node never creates a setup access point.
@@ -24,7 +24,9 @@ pio run -d firmware/sensor-node -t upload
 ```
 
 Native USB CDC is enabled at boot so the browser can provision and verify the
-node after ESP Web Tools finishes flashing it.
+node after ESP Web Tools finishes flashing it. Commands are accepted on both
+native USB CDC and UART0, covering common Super Mini variants and boards with a
+USB-to-UART bridge.
 
 ## USB configuration
 
@@ -40,9 +42,11 @@ Enter:
 - DHCP or optional advanced static IPv4 settings.
 
 A random 256-bit device secret is generated in the browser. It is written to
-NVS together with the node configuration. The page repeatedly performs a USB
-handshake while the ESP32-C3 application starts, then retries the configuration
-command until it receives an identified reply.
+NVS together with the node configuration. The page repeatedly performs a USB handshake while the ESP32-C3 application
+starts, but deliberately does not toggle DTR/RTS because those control reset and
+boot mode on native ESP32-C3 USB Serial/JTAG. Longer configuration messages are
+sent in small chunks to enlarged receive buffers, and the page retries until it
+receives an identified reply.
 
 After the node confirms a successful NVS write, the browser starts a
 `.node.json` pairing-profile download. A **Download pairing profile again**
@@ -102,3 +106,14 @@ HTTP port to the Internet. Use a trusted home or IoT LAN that permits client to
 client communication.
 
 The sensor-node source code is MIT licensed.
+
+## USB troubleshooting
+
+- Close every Serial Monitor before opening the browser configurator.
+- Select the normal ESP32-C3 application port. If the diagnostic output says
+  `waiting for download`, release BOOT, press RESET once and wait five seconds.
+- The project disables DTR/RTS changes in both Web Serial and the PlatformIO
+  monitor configuration so opening a console does not intentionally reset the
+  node.
+- Native USB CDC and UART0 are both supported. The browser reports the selected
+  USB VID/PID and includes recent serial output in a timeout message.

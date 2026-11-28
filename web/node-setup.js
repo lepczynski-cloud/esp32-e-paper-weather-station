@@ -126,7 +126,7 @@ function profileFrom(config, response) {
     schema: 2,
     type: 'epaper-weather-node',
     createdAt: new Date().toISOString(),
-    firmware: response.firmware || '4.5.0',
+    firmware: response.firmware || '4.6.0',
     id: response.nodeId,
     name: config.nodeName,
     host: response.hostname,
@@ -169,7 +169,13 @@ function downloadProfile(profile) {
 }
 
 function createLineParser() {
-  return {decoder: new TextDecoder(), buffer: '', pendingRead: null};
+  return {decoder: new TextDecoder(), buffer: '', pendingRead: null, recentLines: []};
+}
+
+function rememberSerialLine(parser, line) {
+  if (!line) return;
+  parser.recentLines.push(line.slice(0, 240));
+  if (parser.recentLines.length > 8) parser.recentLines.shift();
 }
 
 function parseChunk(parser, value) {
@@ -179,6 +185,7 @@ function parseChunk(parser, value) {
     const index = parser.buffer.indexOf('\n');
     const line = parser.buffer.slice(0, index).trim();
     parser.buffer = parser.buffer.slice(index + 1);
+    rememberSerialLine(parser, line);
     if (!line.startsWith('{')) continue;
     try { messages.push(JSON.parse(line)); } catch {}
   }
@@ -205,6 +212,25 @@ function isNodeReply(response) {
   return response && response.protocol === serialProtocol && typeof response.ok === 'boolean';
 }
 
+function serialTimeoutDetail(parser) {
+  const lines = parser.recentLines.filter(Boolean);
+  const joined = lines.join(' | ');
+  if (/waiting for download|download mode|DOWNLOAD_BOOT/i.test(joined)) {
+    return ' The selected port is in firmware-download mode. Release BOOT, press RESET once, wait five seconds and retry.';
+  }
+  if (joined) return ` Last serial output: ${joined.slice(-520)}`;
+  return ' No application output was received. Select the normal ESP32-C3 serial port and make sure no Serial Monitor is open.';
+}
+
+async function writeSerialFrame(writer, encoded) {
+  await writer.write(new Uint8Array([10]));
+  const chunkSize = 64;
+  for (let offset = 0; offset < encoded.length; offset += chunkSize) {
+    await writer.write(encoded.slice(offset, offset + chunkSize));
+    if (offset + chunkSize < encoded.length) await sleep(4);
+  }
+}
+
 async function exchange(reader, writer, parser, command, acceptedReplies, timeoutMs, retryEveryMs, progress) {
   const encoded = new TextEncoder().encode(JSON.stringify(command) + '\n');
   const deadline = Date.now() + timeoutMs;
@@ -212,9 +238,9 @@ async function exchange(reader, writer, parser, command, acceptedReplies, timeou
   let sends = 0;
   while (Date.now() < deadline) {
     if (Date.now() >= nextSend) {
-      // A leading newline clears a partial command left by a previous reset.
-      await writer.write(new Uint8Array([10]));
-      await writer.write(encoded);
+      // A leading newline clears a partial command. Chunking prevents a long
+      // configuration JSON frame from overrunning a small CDC/UART RX queue.
+      await writeSerialFrame(writer, encoded);
       sends += 1;
       if (progress) progress(sends, Math.max(0, deadline - Date.now()));
       nextSend = Date.now() + retryEveryMs;
@@ -223,10 +249,13 @@ async function exchange(reader, writer, parser, command, acceptedReplies, timeou
     if (!result) continue;
     if (result.done) throw Error('The USB serial port closed unexpectedly');
     for (const response of parseChunk(parser, result.value)) {
+      if (response?.protocol && response.protocol !== serialProtocol) {
+        rememberSerialLine(parser, `Incompatible protocol: ${response.protocol}`);
+      }
       if (isNodeReply(response) && acceptedReplies.includes(response.reply)) return response;
     }
   }
-  throw Error('ESP32-C3 firmware did not answer over USB');
+  throw Error('ESP32-C3 firmware did not answer over USB.' + serialTimeoutDetail(parser));
 }
 
 function portDescription(port) {
@@ -234,6 +263,19 @@ function portDescription(port) {
   const vid = info.usbVendorId ? `VID ${info.usbVendorId.toString(16).padStart(4, '0')}` : '';
   const pid = info.usbProductId ? `PID ${info.usbProductId.toString(16).padStart(4, '0')}` : '';
   return [vid, pid].filter(Boolean).join(', ') || 'selected serial port';
+}
+
+function sameUsbIdentity(first, second) {
+  const a = first?.getInfo ? first.getInfo() : {};
+  const b = second?.getInfo ? second.getInfo() : {};
+  if (!a.usbVendorId || !a.usbProductId || !b.usbVendorId || !b.usbProductId) return first === second;
+  return a.usbVendorId === b.usbVendorId && a.usbProductId === b.usbProductId;
+}
+
+async function refreshedAuthorisedPort(previous) {
+  const ports = await navigator.serial.getPorts();
+  const matches = ports.filter(candidate => sameUsbIdentity(previous, candidate));
+  return matches.at(-1) || previous;
 }
 
 async function closePort(port, reader, writer) {
@@ -251,28 +293,28 @@ async function runSerialSession(port, command, statusText, expectedReply, comman
   let reader;
   let writer;
   try {
-    await port.open({baudRate: 115200, bufferSize: 4096});
-    try {
-      await port.setSignals({dataTerminalReady: false, requestToSend: false});
-      await sleep(120);
-      await port.setSignals({dataTerminalReady: true, requestToSend: false});
-    } catch {}
+    // Do not call setSignals() here. On the ESP32-C3 native USB Serial/JTAG
+    // port, DTR/RTS are also reset and boot-mode controls. Toggling them can
+    // put a correctly flashed node back into the ROM downloader.
+    await port.open({baudRate: 115200, bufferSize: 16384});
+    await sleep(650);
+    if (!port.readable || !port.writable) throw Error('The selected port has no readable/writable serial interface');
     reader = port.readable.getReader();
     writer = port.writable.getWriter();
     const parser = createLineParser();
     const portText = portDescription(port);
 
-    output.textContent = `USB attempt ${attempt}/2 opened (${portText}). Waiting for the weather-node firmware...`;
+    output.textContent = `USB attempt ${attempt}/2 opened (${portText}). No reset-control lines were changed. Waiting for the weather-node application...`;
     await exchange(
       reader,
       writer,
       parser,
       {command: 'hello'},
       ['hello', 'ready'],
-      35000,
-      1200,
+      45000,
+      900,
       sends => {
-        if (sends % 5 === 0) output.textContent = `USB attempt ${attempt}/2: still waiting for the ESP32-C3 application. Do not open Serial Monitor.`;
+        if (sends % 6 === 0) output.textContent = `USB attempt ${attempt}/2: still waiting for the ESP32-C3 application on ${portText}. Do not open Serial Monitor or hold BOOT.`;
       }
     );
     output.textContent = statusText;
@@ -283,7 +325,7 @@ async function runSerialSession(port, command, statusText, expectedReply, comman
       command,
       [expectedReply],
       commandTimeoutMs,
-      3500,
+      2500,
       sends => {
         if (sends > 1) output.textContent = `${statusText} Retry ${sends}...`;
       }
@@ -295,7 +337,7 @@ async function runSerialSession(port, command, statusText, expectedReply, comman
 
 async function withSerial(command, statusText, expectedReply, commandTimeoutMs = 30000) {
   if (!('serial' in navigator)) throw Error('Web Serial requires desktop Chrome or Edge over HTTPS');
-  const port = await navigator.serial.requestPort();
+  let port = await navigator.serial.requestPort();
   let lastError;
   for (let attempt = 1; attempt <= 2; attempt += 1) {
     try {
@@ -303,12 +345,13 @@ async function withSerial(command, statusText, expectedReply, commandTimeoutMs =
     } catch (error) {
       lastError = error;
       if (attempt < 2) {
-        output.textContent = 'No valid firmware reply yet. Reopening the same USB port automatically...';
-        await sleep(1500);
+        output.textContent = 'No valid firmware reply yet. Waiting for USB to settle and checking the authorised port again...';
+        await sleep(1800);
+        port = await refreshedAuthorisedPort(port);
       }
     }
   }
-  throw Error(`${lastError?.message || 'USB communication failed'}. The page tried the port twice. Close Serial Monitor, press RESET once, wait five seconds and retry.`);
+  throw Error(`${lastError?.message || 'USB communication failed'} The page tried the authorised port twice without toggling DTR/RTS. Close Serial Monitor, release BOOT, press RESET once, wait five seconds and retry.`);
 }
 
 async function configureNode() {

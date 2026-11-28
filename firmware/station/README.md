@@ -1,6 +1,6 @@
 # ESP32-S3 CrowPanel 5.79-inch e-paper station
 
-Firmware version **4.5.0** targets the Elecrow CrowPanel ESP32-S3 5.79-inch
+Firmware version **4.6.0** targets the Elecrow CrowPanel ESP32-S3 5.79-inch
 black-and-white 792 x 272 e-paper board. It combines Open-Meteo data, a local
 DHT11 on GPIO8, paired ESP32-C3 sensor nodes, an offline gallery and a
 mobile-friendly management dashboard.

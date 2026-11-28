@@ -14,7 +14,7 @@
 #include <math.h>
 
 namespace {
-constexpr char kFirmwareVersion[] = "4.5.0";
+constexpr char kFirmwareVersion[] = "4.6.0";
 constexpr char kSerialProtocol[] = "epaper-weather-node-usb-v1";
 constexpr int kInsidePin = 4;
 constexpr int kOutsidePin = 5;
@@ -68,7 +68,8 @@ uint32_t nextSampleAt = 0;
 uint32_t sampleId = 0;
 uint32_t restartAt = 0;
 uint32_t nextSerialReadyAt = 0;
-String serialBuffer;
+String usbSerialBuffer;
+String uartSerialBuffer;
 String recentNonces[kRememberedNonces];
 uint8_t nonceCursor = 0;
 
@@ -216,17 +217,17 @@ void addStatusFields(JsonDocument& response) {
   response["outsideFresh"] = outside.fresh;
 }
 
-void serialResponse(const bool ok, const char* message, const char* reply,
-                    const bool includeStatus = true) {
+void serialResponse(Stream& port, const bool ok, const char* message,
+                    const char* reply, const bool includeStatus = true) {
   JsonDocument response;
   response["ok"] = ok;
   response["message"] = message;
   response["reply"] = reply;
   response["protocol"] = kSerialProtocol;
   if (includeStatus) addStatusFields(response);
-  serializeJson(response, Serial);
-  Serial.println();
-  Serial.flush();
+  serializeJson(response, port);
+  port.println();
+  port.flush();
 }
 
 bool parseStaticAddress(JsonVariantConst data, const char* key,
@@ -234,7 +235,7 @@ bool parseStaticAddress(JsonVariantConst data, const char* key,
   return destination.fromString(String(data[key] | ""));
 }
 
-void processConfigure(JsonVariantConst data) {
+void processConfigure(JsonVariantConst data, Stream& port) {
   Configuration next;
   next.ssid = String(data["ssid"] | "");
   next.wifiPassword = String(data["wifiPassword"] | "");
@@ -250,11 +251,11 @@ void processConfigure(JsonVariantConst data) {
        !parseStaticAddress(data, "gateway", next.gateway) ||
        !parseStaticAddress(data, "subnet", next.subnet) ||
        !parseStaticAddress(data, "dns", next.dns))) {
-    serialResponse(false, "Invalid static IPv4 settings", "configure");
+    serialResponse(port, false, "Invalid static IPv4 settings", "configure");
     return;
   }
   if (!validConfiguration(next)) {
-    serialResponse(false,
+    serialResponse(port, false,
                    "Invalid fields, Wi-Fi credentials, secret or network settings",
                    "configure");
     return;
@@ -262,68 +263,82 @@ void processConfigure(JsonVariantConst data) {
 
   next.configured = true;
   if (!persist(next)) {
-    serialResponse(false, "NVS write failed", "configure");
+    serialResponse(port, false, "NVS write failed", "configure");
     return;
   }
   config = next;
-  serialResponse(true,
+  serialResponse(port, true,
                  "Configuration saved and verified in NVS. The node will restart.",
                  "configure");
   restartAt = millis() + 3000;
 }
 
-void processSerial(const String& payload) {
+void processSerial(const String& payload, Stream& port) {
   JsonDocument data;
   if (deserializeJson(data, payload)) {
-    serialResponse(false, "Invalid JSON command", "invalid");
+    serialResponse(port, false, "Invalid JSON command", "invalid");
     return;
   }
   const String command = data["command"] | "";
   if (command == "hello") {
-    serialResponse(true, "ESP32-C3 USB configuration interface ready", "hello");
+    serialResponse(port, true, "ESP32-C3 USB configuration interface ready", "hello");
   } else if (command == "configure") {
-    processConfigure(data.as<JsonVariantConst>());
+    processConfigure(data.as<JsonVariantConst>(), port);
   } else if (command == "status") {
-    serialResponse(true, "Node status", "status");
+    serialResponse(port, true, "Node status", "status");
   } else if (command == "factory-reset") {
     Preferences nvs;
     if (nvs.begin("node-settings", false)) {
       nvs.clear();
       nvs.end();
-      serialResponse(true, "Configuration erased. Restarting.", "factory-reset", false);
+      serialResponse(port, true, "Configuration erased. Restarting.",
+                     "factory-reset", false);
       restartAt = millis() + 800;
     } else {
-      serialResponse(false, "Could not open NVS", "factory-reset");
+      serialResponse(port, false, "Could not open NVS", "factory-reset");
     }
   } else {
-    serialResponse(false, "Expected command hello, configure, status or factory-reset", "invalid");
+    serialResponse(port, false,
+                   "Expected command hello, configure, status or factory-reset",
+                   "invalid");
+  }
+}
+
+void pollSerial(Stream& port, String& buffer) {
+  while (port.available() > 0) {
+    const char character = static_cast<char>(port.read());
+    if (character == '\r') continue;
+    if (character == '\n') {
+      if (!buffer.isEmpty()) processSerial(buffer, port);
+      buffer = "";
+    } else if (buffer.length() < kMaxCommandBytes) {
+      buffer += character;
+    } else {
+      buffer = "";
+      serialResponse(port, false, "Serial configuration message too long",
+                     "invalid");
+    }
   }
 }
 
 void pollSerial() {
-  while (Serial.available() > 0) {
-    const char character = static_cast<char>(Serial.read());
-    if (character == '\r') continue;
-    if (character == '\n') {
-      if (!serialBuffer.isEmpty()) processSerial(serialBuffer);
-      serialBuffer = "";
-    } else if (serialBuffer.length() < kMaxCommandBytes) {
-      serialBuffer += character;
-    } else {
-      serialBuffer = "";
-      serialResponse(false, "Serial configuration message too long", "invalid");
-    }
-  }
+  // The common C3 Super Mini uses native USB Serial/JTAG. Some compatible
+  // boards expose UART0 through a USB-to-serial bridge instead. Supporting
+  // both makes the same firmware configurable from either physical design.
+  pollSerial(Serial, usbSerialBuffer);
+  pollSerial(Serial0, uartSerialBuffer);
 }
 
 void serviceSerialReadyBeacon() {
   const uint32_t now = millis();
-  // Unconfigured devices keep announcing indefinitely. Configured devices
-  // announce during startup and whenever a terminal asserts the CDC session.
-  if (config.configured && now > 120000UL && !Serial) return;
-  if ((int32_t)(now - nextSerialReadyAt) < 0) return;
+  if (now > 15000UL || (int32_t)(now - nextSerialReadyAt) < 0) return;
   nextSerialReadyAt = now + kSerialReadyIntervalMs;
-  serialResponse(true, "ESP32-C3 USB configuration interface ready", "ready");
+  if (Serial) {
+    serialResponse(Serial, true,
+                   "ESP32-C3 USB configuration interface ready", "ready");
+  }
+  serialResponse(Serial0, true,
+                 "ESP32-C3 UART configuration interface ready", "ready");
 }
 
 bool hexNibble(const char c, uint8_t& value) {
@@ -609,8 +624,12 @@ void startWiFi() {
 }  // namespace
 
 void setup() {
+  Serial.setRxBufferSize(4096);
+  Serial0.setRxBufferSize(4096);
   Serial.begin(115200);
+  Serial0.begin(115200);
   Serial.setTimeout(100);
+  Serial0.setTimeout(100);
   delay(500);
   Serial.printf("ESP32-C3 weather sensor node v%s\n", kFirmwareVersion);
   loadConfig();
