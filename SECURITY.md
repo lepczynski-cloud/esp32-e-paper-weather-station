@@ -1,62 +1,85 @@
 # Security notes
 
 This project keeps public source code and local secrets separate. The static
-Cloudflare website, browser installers and manifests do not contain SSIDs,
-passwords or deployment tokens.
+website, browser installers and manifests do not contain SSIDs, passwords,
+device secrets or deployment tokens.
 
 ## Main station
 
-On first boot, or after an explicit 2.5-second rotary-button hold, the station
-opens a WPA2 setup AP. It generates and stores two different credentials:
+The station generates two different credentials:
 
-- the AP Wi-Fi password,
-- the web administrator password.
+- a WPA2 fallback-AP password,
+- a web administrator password.
 
-Both are displayed only on the physical e-paper setup page and serial log. The
-configured AP closes after 10 minutes. Administrative writes require HTTP Basic
-Authentication, a custom write header and same-origin validation.
+The fallback AP is used for first setup and recovery after a failed home Wi-Fi
+connection. After the station joins home Wi-Fi, the AP closes while the
+management server remains available on the trusted LAN by IP and `.local`
+hostname. A manual long press on a working LAN opens a ten-minute physical
+settings window without starting another AP.
 
-The local panel currently uses HTTP, not HTTPS. A device-local HTTPS server at
-`192.168.4.1` would normally use a self-signed certificate, which phones do not
-trust without manually installing a CA. Do not treat Basic Auth as transport
-encryption. Use the panel only through its temporary WPA2 AP and never expose
-port 80 through forwarding, a public DNS record, Cloudflare Tunnel or a public
-reverse proxy.
+The read-only Dashboard is intentionally available to local LAN clients without
+administrator credentials. Gallery writes and display controls require HTTP
+Basic Authentication, a custom write header and same-origin validation. Network
+and node configuration changes additionally require the physical ten-minute
+settings window.
+
+HTTP Basic Authentication is not transport encryption. Keep the station on a
+trusted WPA2/WPA3 home or IoT network and do not expose port 80 through router
+port forwarding, a public DNS record, Cloudflare Tunnel or a public reverse
+proxy.
+
+The default firmware does not bundle a shared HTTPS private key. A self-signed
+certificate from a public repository would not establish trusted device
+identity and would trigger browser warnings. Advanced users who require HTTPS
+should use their own local certificate authority or a trusted LAN reverse proxy
+with access restricted to the device network.
 
 The management HTML and default gallery are embedded in the application. A
 missing LittleFS image cannot replace the portal with an unauthenticated error
-page. LittleFS is used for local custom images and may be formatted when mount
-recovery is required.
+page. LittleFS stores only user-added pictures and can be formatted during
+filesystem recovery.
 
 ## ESP32-C3 nodes
 
-A sensor node never starts a setup AP and never uses DHCP. It is provisioned
-over physical USB serial with a private static IPv4 address and unique API
-password. Its HTTP service exposes authenticated read-only health and readings
-routes. There is no remote endpoint for changing Wi-Fi, static IP or API
-credentials.
+A sensor node never starts a setup AP. Configuration is accepted only over the
+physical USB serial connection. DHCP with a unique `.local` hostname is the
+default; optional static IPv4 can be selected in the advanced setup fields.
 
-Keep all devices on a trusted WPA2/WPA3 LAN. Use distinct strong API passwords
-for nodes. Never forward a node's HTTP port to the Internet. Reconfigure a node
-by connecting its USB cable and using the website's local Web Serial tool.
+Every node receives a separate random 256-bit secret. The station signs
+read-only requests with HMAC-SHA256 using the node ID, path and a one-time
+nonce. The secret itself is never sent over Wi-Fi. Replayed recent nonces are
+rejected. There is no remote route for changing Wi-Fi, IP settings or secrets.
 
-Before assigning a static address, verify the router gateway and subnet, choose
-an unused address, and preferably exclude that address from the DHCP pool.
-Duplicate IPv4 addresses can disrupt both devices.
+Pair nodes by importing the `.node.json` profile produced by the USB setup
+page. Protect that profile because it contains the node secret. It does not
+contain the home Wi-Fi password. Delete unused copies after pairing or store
+them with other device credentials.
+
+Use a network that permits the station and nodes to communicate. Many guest
+networks enable client isolation and will block this design. Never forward a
+node HTTP port to the Internet.
 
 ## Stored data and physical access
 
-Station settings, Wi-Fi credentials and node credentials are stored in ESP32
-NVS. User images are stored in LittleFS. A factory erase removes them. Physical
+Station settings, Wi-Fi credentials and node secrets are stored in ESP32 NVS.
+User images are stored in LittleFS. A factory erase removes them. Physical
 access to flash can permit data recovery unless ESP32 secure boot and flash
 encryption are separately configured.
+
+## Browser image conversion
+
+Custom JPG/JPEG, PNG and WebP images are decoded and converted locally in the
+browser. Only the fixed one-bit 792 x 272 EPD representation is uploaded to the
+station. The default 25 MB limit reduces memory-exhaustion risk on phones, but
+users should still avoid unusually large or untrusted image files.
 
 ## Build-time images
 
 The gallery build downloads credited source photographs from third parties.
 Sources and terms are recorded in `PHOTO_CREDITS.md`. The photographs are not
-automatically CC0 and retain their upstream conditions.
+CC0 unless their individual source says otherwise and retain their upstream
+conditions.
 
 Report vulnerabilities through GitHub Security Advisories after repository
-publication. Never include real passwords, private network topology or serial
-logs containing credentials in public issues.
+publication. Never include real passwords, pairing profiles, private network
+topology or serial logs containing credentials in public issues.

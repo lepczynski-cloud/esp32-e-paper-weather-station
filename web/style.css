@@ -5,7 +5,7 @@
 
 [hidden]{display:none!important}
 
-/* v4.3: wiring cards, curated photo credits and USB provisioning. */
+/* v4.4: LAN dashboard, node profiles, HMAC pairing and responsive setup. */
 .parts-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:22px;margin-top:28px}
 .parts-grid pre{white-space:pre-wrap;overflow-wrap:anywhere;background:#091b22;border:1px solid #24484b;border-radius:12px;color:#b6efde;padding:18px;font:13px/1.65 ui-monospace,monospace}
 .parts-grid article{min-width:0}
@@ -18,8 +18,8 @@
 .setup-panel,.setup-steps{padding:28px;border:1px solid #2c5058;border-radius:20px;background:#0e242ccc;min-width:0}
 .setup-fields{display:grid;grid-template-columns:1fr 1fr;gap:14px}
 .setup-fields label{font-size:12px;letter-spacing:.03em;font-weight:700;color:#b7d9d7}
-.setup-fields input{display:block;width:100%;min-width:0;margin-top:6px;padding:12px;border-radius:9px;border:1px solid #42636a;background:#0b1d25;color:#effff7;font:14px system-ui,sans-serif}
-.setup-fields input:focus{outline:2px solid #94f3cc;outline-offset:2px}
+.setup-fields input,.setup-fields select{display:block;width:100%;min-width:0;margin-top:6px;padding:12px;border-radius:9px;border:1px solid #42636a;background:#0b1d25;color:#effff7;font:14px system-ui,sans-serif}
+.setup-fields input:focus,.setup-fields select:focus{outline:2px solid #94f3cc;outline-offset:2px}
 .setup-actions{display:flex;gap:12px;flex-wrap:wrap;margin:20px 0}
 .setup-actions button{cursor:pointer}
 .setup-actions button:disabled{opacity:.5;cursor:wait}

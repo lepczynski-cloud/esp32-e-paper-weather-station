@@ -3,13 +3,14 @@
 
 #include <Arduino.h>
 #include <ArduinoJson.h>
+
 #include "app_config.h"
 
 struct NodeConfig {
+  String id = "";
   String name = "Greenhouse";
-  String ip = "";
-  String user = "station";
-  String password = "";
+  String host = "";
+  String secret = "";
   String insideLabel = "Inside";
   String outsideLabel = "Outside";
   bool enabled = true;
@@ -25,10 +26,9 @@ struct StationSettings {
   float latitude = 52.4064f;
   float longitude = 16.9252f;
   uint16_t weatherMinutes = 60;
-  uint16_t sensorMinutes = 60;
+  uint16_t sensorMinutes = 15;
   uint16_t galleryMinutes = 30;
   bool bootGallery = false;
-  bool wifiAlwaysOn = false;
   NodeConfig nodes[AppConfig::kMaxNodes];
   uint8_t nodeCount = 0;
 };
@@ -41,4 +41,5 @@ void writePublicJson(JsonDocument& doc);
 bool applyJson(JsonVariantConst src, String& error);
 String deviceId();
 String setupSSID();
+String hostname();
 }  // namespace SettingsStore

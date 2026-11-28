@@ -1,9 +1,9 @@
 # ESP32-S3 CrowPanel 5.79-inch e-paper station
 
-Firmware version **4.3.0** targets the Elecrow CrowPanel ESP32-S3 5.79-inch
-black-and-white 792 × 272 e-paper board. It uses GxEPD2's GDEY0579T93 driver,
-a local DHT11 on GPIO8, Internet weather data, multiple ESP32-C3 sensor nodes,
-a full-screen gallery and a temporary local management portal.
+Firmware version **4.4.0** targets the Elecrow CrowPanel ESP32-S3 5.79-inch
+black-and-white 792 x 272 e-paper board. It combines Open-Meteo data, a local
+DHT11 on GPIO8, paired ESP32-C3 sensor nodes, an offline gallery and a
+mobile-friendly management dashboard.
 
 ## Build
 
@@ -17,11 +17,19 @@ pio run -d firmware/station
 pio run -d firmware/station -t upload
 ```
 
-The PlatformIO pre-build hook embeds `portal.html` and the ten generated EPD
-frames into the application. This makes first-run setup and the built-in
-gallery independent of LittleFS. The custom filesystem is mounted explicitly
-using its `littlefs` partition label and remains available for user-uploaded
-images.
+The pre-build hook embeds `portal.html` and ten generated EPD frames in the
+application. LittleFS is used only for user-uploaded pictures.
+
+## Network behaviour
+
+- The management server remains available on the home LAN by IP and by the
+  unique `weather-station-xxxxxx.local` hostname.
+- The station keeps Wi-Fi connected with modem sleep.
+- The fallback AP starts only on first setup or when home Wi-Fi cannot be reached.
+- On a working LAN, a 2.5-second rotary hold unlocks sensitive settings for ten
+  minutes without creating another access point.
+- Background weather and sensor refresh continues in gallery and information
+  modes without changing the visible e-paper mode.
 
 ## Controls
 
@@ -30,34 +38,24 @@ images.
 | MENU | 2 | Weather mode and immediate weather/sensor refresh |
 | EXIT | 1 | Gallery mode and next picture |
 | Rotary click | 5 | Information page |
-| Rotary hold | 5 | Temporary setup AP for 10 minutes |
+| Rotary hold | 5 | Unlock settings; fallback AP only when offline |
 | Rotary previous / next | 6 / 4 | Picture or sensor-page navigation |
 
-Controls work during first-run setup. Gallery mode does not require the home
-network or Internet.
+## Remote nodes
 
-## Setup credentials
+Import the `.node.json` profile downloaded by the website USB configurator.
+The profile provides the node ID, `.local` hostname, labels and HMAC secret.
+The station never needs the node's home Wi-Fi password.
 
-First boot generates two different secrets:
+Configured sensors remain visible. Missing measurements show a crossed sensor
+symbol and `--`. The Dashboard additionally reports states such as unresolved
+hostname, unreachable node, authentication failure or unavailable DHT11.
 
-- setup AP WPA2 password,
-- local web administrator password.
+## Custom images
 
-Both are displayed with SSID, username and panel URL on the setup screen. The
-portal is served from `http://192.168.4.1/`. QR codes for the panel and project
-website appear on setup and information pages, never on the main weather page.
+The Gallery tab accepts JPG/JPEG, PNG and WebP files up to 25 MB. The browser
+centre-crops and resizes any source dimensions to 792 x 272, converts to a
+one-bit EPD file and displays a preview before upload.
 
-The responsive portal exposes Dashboard, Settings, Gallery and Project tabs.
-It can display current readings, refresh data and control the visible mode from
-a phone. The portal closes after 10 minutes once the station has been
-configured.
-
-## Data availability
-
-The station performs up to four local DHT11 attempts and up to three HTTP
-attempts per remote node. Every configured remote sensor retains its label on
-the e-paper. Missing data is represented by a crossed sensor icon and `--`.
-No `LIVE` or cache-status labels are rendered.
-
-See the repository root README for wiring, network architecture, gallery
-credits, security and local build details.
+See the repository root README for hardware wiring, pairing, security and full
+build details.

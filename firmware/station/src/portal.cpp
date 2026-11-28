@@ -3,6 +3,7 @@
 
 #include <Arduino.h>
 #include <ArduinoJson.h>
+#include <ESPmDNS.h>
 #include <LittleFS.h>
 #include <WebServer.h>
 #include <WiFi.h>
@@ -21,9 +22,12 @@
 namespace Portal {
 namespace {
 WebServer server(80);
-bool running = false;
+bool serverRunning = false;
 bool apMode = false;
+bool manualWindow = false;
+bool adminWindowOpen = false;
 bool initialized = false;
+bool mdnsRunning = false;
 uint32_t openedAt = 0;
 Action pendingAction = Action::kNone;
 File uploading;
@@ -32,16 +36,43 @@ String temporaryName;
 
 void touchWindow() { openedAt = millis(); }
 
+void startServer() {
+  if (serverRunning) return;
+  server.begin();
+  serverRunning = true;
+  Serial.println("Management server started on TCP port 80");
+}
+
+void stopMdns() {
+  if (!mdnsRunning) return;
+  MDNS.end();
+  mdnsRunning = false;
+}
+
+void startMdns() {
+  if (WiFi.status() != WL_CONNECTED || mdnsRunning) return;
+  const String host = SettingsStore::hostname();
+  if (!MDNS.begin(host.c_str())) {
+    Serial.println("mDNS could not start; use the station IP instead");
+    return;
+  }
+  MDNS.addService("http", "tcp", 80);
+  MDNS.addServiceTxt("http", "tcp", "product", "epaper-weather-station");
+  MDNS.addServiceTxt("http", "tcp", "version", ProjectInfo::kVersion);
+  mdnsRunning = true;
+  Serial.printf("Management hostname: %s.local\n", host.c_str());
+}
+
 bool authorized() {
   if (!server.authenticate(ProjectInfo::kPortalUser,
                            SettingsStore::settings.adminPassword.c_str())) {
-    server.requestAuthentication(BASIC_AUTH, "Weather Station Management");
+    server.requestAuthentication(BASIC_AUTH, "Weather Station Administration");
     return false;
   }
   return true;
 }
 
-bool guardedWrite() {
+bool guardedWrite(const bool requirePhysicalWindow = false) {
   if (!authorized()) return false;
   if (server.header("X-Weather-Config") != "1") {
     server.send(403, "application/json", "{\"error\":\"Missing write header\"}");
@@ -50,7 +81,13 @@ bool guardedWrite() {
   const String origin = server.header("Origin");
   const String expected = String("http://") + server.hostHeader();
   if (!origin.isEmpty() && origin != expected) {
-    server.send(403, "application/json", "{\"error\":\"Cross-origin write blocked\"}");
+    server.send(403, "application/json",
+                "{\"error\":\"Cross-origin write blocked\"}");
+    return false;
+  }
+  if (requirePhysicalWindow && !needsSetup() && !adminWindowOpen) {
+    server.send(423, "application/json",
+                "{\"error\":\"Hold the rotary button for 2.5 seconds, then save again within 10 minutes\"}");
     return false;
   }
   return true;
@@ -64,7 +101,7 @@ void addSecurityHeaders() {
   server.sendHeader(
       "Content-Security-Policy",
       "default-src 'self'; style-src 'self' 'unsafe-inline'; script-src 'self' "
-      "'unsafe-inline'; img-src 'self' data:; connect-src 'self' "
+      "'unsafe-inline'; img-src 'self' data: blob:; connect-src 'self' "
       "https://geocoding-api.open-meteo.com");
 }
 
@@ -108,7 +145,6 @@ void addReading(JsonObject object, const String& name,
 }
 
 void handleStatus() {
-  if (!authorized()) return;
   JsonDocument document;
   document["version"] = ProjectInfo::kVersion;
   document["device"] = SettingsStore::deviceId();
@@ -118,9 +154,19 @@ void handleStatus() {
                          ? "info"
                          : (RuntimeState::galleryMode ? "gallery" : "weather");
   document["updating"] = RuntimeState::isUpdating;
-  document["portalActive"] = running;
-  document["apIp"] = WiFi.softAPIP().toString();
+  document["serverActive"] = serverRunning;
+  document["apActive"] = apMode;
+  document["adminWindowActive"] = adminWindowOpen || needsSetup();
+  document["adminWindowSeconds"] =
+      (adminWindowOpen && manualWindow && millis() - openedAt < AppConfig::kConfigWindowMs)
+          ? (AppConfig::kConfigWindowMs - (millis() - openedAt)) / 1000UL
+          : 0;
+  document["apIp"] = apMode ? WiFi.softAPIP().toString() : "";
+  document["stationConnected"] = WiFi.status() == WL_CONNECTED;
   document["stationIp"] = RuntimeState::lastConnectedIp;
+  document["hostname"] = SettingsStore::hostname() + ".local";
+  document["managementUrl"] = managementUrl();
+  document["wifiRssi"] = WiFi.status() == WL_CONNECTED ? WiFi.RSSI() : 0;
   document["uptimeSeconds"] = millis() / 1000UL;
   document["lastError"] = RuntimeState::lastError;
   document["filesystemAvailable"] = Gallery::filesystemAvailable();
@@ -158,11 +204,17 @@ void handleStatus() {
 
   JsonObject local = document["local"].to<JsonObject>();
   addReading(local, "LOCAL", RuntimeState::localSensor);
+  local["state"] = RuntimeState::localSensor.valid ? "ok" : "sensor-unavailable";
+
   JsonArray remote = document["remote"].to<JsonArray>();
   for (uint8_t i = 0; i < NodeClient::readingCount; ++i) {
+    const NodeClient::Entry& reading = NodeClient::readings[i];
     JsonObject item = remote.add<JsonObject>();
-    addReading(item, NodeClient::readings[i].name,
-               NodeClient::readings[i].reading);
+    addReading(item, reading.name, reading.reading);
+    item["node"] = reading.nodeName;
+    item["state"] = reading.state;
+    item["rssi"] = reading.rssiDbm;
+    item["ageSeconds"] = reading.ageSeconds;
   }
   sendJson(document);
 }
@@ -175,8 +227,8 @@ void handleConfigRead() {
 }
 
 void handleConfigSave() {
-  if (!guardedWrite()) return;
-  if (!server.hasArg("plain") || server.arg("plain").length() > 6500) {
+  if (!guardedWrite(true)) return;
+  if (!server.hasArg("plain") || server.arg("plain").length() > 8000) {
     sendError(413, "Invalid configuration body");
     return;
   }
@@ -225,7 +277,6 @@ void handleAction() {
 }
 
 void handleGalleryList() {
-  if (!authorized()) return;
   JsonDocument document;
   JsonArray list = document["images"].to<JsonArray>();
   for (int i = 0; i < Gallery::count(); ++i) {
@@ -255,7 +306,9 @@ void receiveGalleryUpload() {
       return;
     }
     temporaryName = "/gallery/.incoming.tmp";
-    if (LittleFS.exists(temporaryName.c_str())) LittleFS.remove(temporaryName.c_str());
+    if (LittleFS.exists(temporaryName.c_str())) {
+      LittleFS.remove(temporaryName.c_str());
+    }
     uploading = LittleFS.open(temporaryName.c_str(), "w");
     uploadValid = static_cast<bool>(uploading);
   } else if (upload.status == UPLOAD_FILE_WRITE) {
@@ -339,11 +392,10 @@ void handleGalleryRestore() {
 }
 
 void handleQr() {
-  if (!authorized()) return;
   const String type = server.arg("type");
-  const String content = type == "project" ? ProjectInfo::kProjectUrl
-                                            : ProjectInfo::kPortalUrl;
-  constexpr uint8_t version = 4;
+  const String content =
+      type == "project" ? ProjectInfo::kProjectUrl : managementUrl();
+  constexpr uint8_t version = 5;
   const uint16_t bufferSize = qrcode_getBufferSize(version);
   uint8_t* modules = static_cast<uint8_t*>(malloc(bufferSize));
   if (modules == nullptr) {
@@ -360,7 +412,7 @@ void handleQr() {
   const int quiet = 4;
   const int size = code.size + quiet * 2;
   String svg;
-  svg.reserve(18000);
+  svg.reserve(22000);
   svg += "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 ";
   svg += String(size);
   svg += " ";
@@ -387,10 +439,8 @@ void routes() {
   server.collectHeaders(headers, 2);
 
   server.on("/", HTTP_GET, []() {
-    if (!authorized()) return;
     addSecurityHeaders();
-    server.send_P(200, PSTR("text/html; charset=utf-8"),
-                  EmbeddedPortal::kHtml);
+    server.send_P(200, PSTR("text/html; charset=utf-8"), EmbeddedPortal::kHtml);
   });
   server.on("/api/status", HTTP_GET, handleStatus);
   server.on("/api/config", HTTP_GET, handleConfigRead);
@@ -405,87 +455,135 @@ void routes() {
   server.onNotFound([]() { server.send(404, "text/plain", "Not found"); });
 }
 
-void turnOnAp() {
+void showSetupScreen() {
+  DisplayUi::renderSetup(SettingsStore::setupSSID(),
+                         SettingsStore::settings.apPassword,
+                         ProjectInfo::kPortalUser,
+                         SettingsStore::settings.adminPassword,
+                         ProjectInfo::kSetupUrl, ProjectInfo::kProjectUrl);
+}
+
+void turnOnAp(const bool manual, const bool showScreen) {
   const bool hasHomeNetwork = !SettingsStore::settings.ssid.isEmpty();
-  WiFi.setHostname("epaper-weather-station");
+  const bool connected = WiFi.status() == WL_CONNECTED;
+  WiFi.setHostname(SettingsStore::hostname().c_str());
   WiFi.mode(hasHomeNetwork ? WIFI_AP_STA : WIFI_AP);
   const String ssid = SettingsStore::setupSSID();
   if (!WiFi.softAP(ssid.c_str(), SettingsStore::settings.apPassword.c_str())) {
-    Serial.println("Could not start setup access point");
+    Serial.println("Could not start fallback access point");
   }
-  if (hasHomeNetwork) {
+  if (hasHomeNetwork && !connected) {
     WiFi.setAutoReconnect(false);
     WiFi.begin(SettingsStore::settings.ssid.c_str(),
                SettingsStore::settings.wifiPassword.c_str());
   }
   apMode = true;
+  manualWindow = manual;
+  adminWindowOpen = true;
+  touchWindow();
+  startServer();
 
-  Serial.println(String("Setup SSID: ") + ssid);
-  Serial.println(String("Setup Wi-Fi password: ") +
+  Serial.println(String("Fallback SSID: ") + ssid);
+  Serial.println(String("Fallback Wi-Fi password: ") +
                  SettingsStore::settings.apPassword);
   Serial.println(String("Web username: ") + ProjectInfo::kPortalUser);
   Serial.println(String("Web password: ") +
                  SettingsStore::settings.adminPassword);
-  Serial.println(String("Management URL: ") + ProjectInfo::kPortalUrl);
-  DisplayUi::renderSetup(ssid, SettingsStore::settings.apPassword,
-                         ProjectInfo::kPortalUser,
-                         SettingsStore::settings.adminPassword,
-                         ProjectInfo::kPortalUrl, ProjectInfo::kProjectUrl);
+  Serial.println(String("Fallback URL: ") + ProjectInfo::kSetupUrl);
+  if (showScreen) showSetupScreen();
 }
 }  // namespace
 
 bool needsSetup() { return SettingsStore::settings.ssid.isEmpty(); }
 
-void begin() {
-  if (!initialized) {
-    routes();
-    initialized = true;
-  }
+String hostnameUrl() {
+  return String("http://") + SettingsStore::hostname() + ".local/";
 }
+
+String managementUrl() {
+  if (WiFi.status() == WL_CONNECTED) {
+    return String("http://") + WiFi.localIP().toString() + "/";
+  }
+  if (apMode) return String(ProjectInfo::kSetupUrl);
+  if (!RuntimeState::lastConnectedIp.isEmpty()) {
+    return String("http://") + RuntimeState::lastConnectedIp + "/";
+  }
+  return String(ProjectInfo::kSetupUrl);
+}
+
+void begin() {
+  if (initialized) return;
+  routes();
+  initialized = true;
+}
+
+void onStationConnected() {
+  begin();
+  RuntimeState::lastConnectedIp = WiFi.localIP().toString();
+  startServer();
+  startMdns();
+  if (apMode && !manualWindow && !needsSetup()) stopWindow();
+}
+
+void onStationDisconnected() { stopMdns(); }
 
 void enableWindow() {
   begin();
-  if (!running) {
-    WiFi.disconnect(true, false);
-    WiFi.mode(WIFI_OFF);
-    delay(50);
-    turnOnAp();
-    server.begin();
-    running = true;
-  } else {
-    DisplayUi::renderSetup(SettingsStore::setupSSID(),
-                           SettingsStore::settings.apPassword,
-                           ProjectInfo::kPortalUser,
-                           SettingsStore::settings.adminPassword,
-                           ProjectInfo::kPortalUrl,
-                           ProjectInfo::kProjectUrl);
+  if (WiFi.status() == WL_CONNECTED && !apMode) {
+    manualWindow = true;
+    adminWindowOpen = true;
+    touchWindow();
+    Serial.println("Administrative settings unlocked for 10 minutes on the home LAN");
+    return;
   }
-  touchWindow();
+  if (!apMode) {
+    turnOnAp(true, true);
+  } else {
+    manualWindow = true;
+    adminWindowOpen = true;
+    touchWindow();
+    showSetupScreen();
+  }
+}
+
+void enableFallback(const bool showScreen) {
+  begin();
+  if (!apMode) turnOnAp(false, showScreen);
+  else {
+    adminWindowOpen = true;
+    if (showScreen) showSetupScreen();
+  }
 }
 
 void stopWindow() {
-  if (!running || needsSetup()) return;
-  server.stop();
-  running = false;
-  if (apMode) WiFi.softAPdisconnect(true);
-  apMode = false;
-  if (!SettingsStore::settings.wifiAlwaysOn) {
-    WiFi.disconnect(true, false);
-    WiFi.mode(WIFI_OFF);
+  if (needsSetup()) return;
+  adminWindowOpen = false;
+  manualWindow = false;
+  if (apMode) {
+    WiFi.softAPdisconnect(true);
+    apMode = false;
+    if (WiFi.status() == WL_CONNECTED) WiFi.mode(WIFI_STA);
+    Serial.println("Fallback access point stopped; LAN management remains active");
   } else {
-    WiFi.mode(WIFI_STA);
+    Serial.println("Administrative settings window closed");
   }
 }
 
 void loop() {
-  if (!running) return;
-  server.handleClient();
-  if (!needsSetup() && millis() - openedAt >= AppConfig::kConfigWindowMs) {
+  if (serverRunning) server.handleClient();
+  if (adminWindowOpen && manualWindow && !needsSetup() &&
+      millis() - openedAt >= AppConfig::kConfigWindowMs) {
+    stopWindow();
+  }
+  if (apMode && !manualWindow && !needsSetup() &&
+      WiFi.status() == WL_CONNECTED) {
     stopWindow();
   }
 }
 
-bool active() { return running; }
+bool active() { return apMode; }
+bool serverActive() { return serverRunning; }
+bool adminWindowActive() { return adminWindowOpen || needsSetup(); }
 
 Action takeAction() {
   const Action action = pendingAction;

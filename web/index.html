@@ -406,7 +406,7 @@
        Grow your sensor network
       </h3>
       <p>
-       Up to eight individually named Wi-Fi nodes, with their own local IP addresses and two sensor labels each.
+       Up to eight individually named Wi-Fi nodes, each with a unique .local hostname, device identity and two sensor labels.
       </p>
      </article>
      <article class="feature-card">
@@ -441,7 +441,7 @@
        Refresh only when needed
       </h3>
       <p>
-       Set separate intervals for weather, sensors and gallery. The main unit can turn off Wi-Fi between refreshes to save energy.
+       Set separate intervals for weather, sensors and gallery. Data continues updating in gallery mode, while Wi-Fi modem sleep keeps the LAN dashboard reachable.
       </p>
      </article>
     </div>
@@ -463,14 +463,14 @@
        The ESP32-S3 asks for new measurements. Remote nodes respond over your own Wi-Fi, with no MQTT broker or third-party IoT cloud required.
       </p>
       <p>
-       You can rename the nodes, set their IP addresses and decide how often the main station refreshes. Every configured sensor stays visible. If several attempts fail, the display shows a crossed-out sensor icon instead of inventing a value.
+       You can rename the nodes, use DHCP with unique .local hostnames or optional static IPv4, and choose separate refresh intervals. Every configured sensor stays visible. If several attempts fail, the display shows a crossed-out sensor icon instead of inventing a value.
       </p>
       <div class="architecture-points">
        <span>
         &checkmark; Direct local HTTP
        </span>
        <span>
-        &checkmark; Static IPv4 per remote node
+        &checkmark; DHCP + mDNS by default
        </span>
        <span>
         &checkmark; Offline weather cache
@@ -617,7 +617,7 @@ GPIO5 &boxh; DATA on DHT11 #2</pre>
     <div class="gallery-grid" id="galleryGrid">
     </div>
     <p class="gallery-foot">
-     Want your own images? Open the station's local settings, upload a photo, and convert it to 1-bit directly in your browser. The gallery automatically moves to the next image at your chosen interval.
+     Want your own images? The local mobile panel accepts JPG/JPEG, PNG and WebP files up to 25 MB. It automatically reads orientation, centre-crops, resizes to 792 x 272 and converts the result to one bit before upload.
     </p>
     <p class="gallery-foot">
      Images: free-use Unsplash photographs, converted to 1-bit at build time. Original photographer and photo links appear under each preview; see PHOTO_CREDITS.md in the repository.
@@ -668,7 +668,7 @@ GPIO5 &boxh; DATA on DHT11 #2</pre>
          EXIT: gallery / next picture
         </li>
         <li>
-         Rotary click: project and network info; hold 2.5 seconds: temporary setup AP
+         Rotary click: project and network info; hold 2.5 seconds: unlock settings, or fallback AP when offline
         </li>
        </ul>
        <div class="install-buttons">
@@ -720,7 +720,7 @@ GPIO5 &boxh; DATA on DHT11 #2</pre>
          GPIO5: second DHT11
         </li>
         <li>
-         Per-node name, address and API password
+         Per-node identity, mDNS hostname and HMAC secret
         </li>
        </ul>
        <div class="install-buttons">
@@ -739,7 +739,7 @@ GPIO5 &boxh; DATA on DHT11 #2</pre>
         </esp-web-install-button>
        </div>
        <small>
-        No node configuration AP, ever. Enter each node&rsquo;s static IP and credentials below, install the firmware, then send that configuration over USB. Never reuse the same IP on two devices.
+        No node configuration AP. DHCP and a unique .local hostname are used by default; optional static IPv4 remains available under Advanced network settings. Configure and verify the node over USB on this page.
        </small>
       </article>
      </div>
@@ -751,7 +751,7 @@ GPIO5 &boxh; DATA on DHT11 #2</pre>
        <strong>
         First boot:
        </strong>
-       the ESP32-S3 displays a generated AP password and a different generated web-admin password. Its responsive local panel shows current data, settings, gallery controls and project QR codes. Later hold the rotary button for 2.5 seconds to reopen the AP for ten minutes. ESP32-C3 nodes never open an AP: provision them over USB from this website. No Wi-Fi passwords are sent to this public web server.
+       the ESP32-S3 displays a generated fallback-AP password and a different web-admin password. After it joins home Wi-Fi, the responsive panel remains available by IP and its unique .local hostname. The fallback hotspot is used only for initial setup or failed Wi-Fi. On a working LAN, a 2.5-second rotary hold unlocks sensitive settings for ten minutes without creating another AP. ESP32-C3 nodes are provisioned over USB; no Wi-Fi passwords are sent to this public web server.
       </p>
      </div>
      <div class="build-status" id="buildStatus" role="status">
@@ -760,134 +760,55 @@ GPIO5 &boxh; DATA on DHT11 #2</pre>
    </section>
    <section class="section wrap" id="node-setup">
     <div class="section-head">
-     <p class="eyebrow">
-      05 / USB PROVISIONING
-     </p>
-     <h2>
-      Give every node
-      <br/>
-      <span class="accent-text">
-       its own identity.
-      </span>
-     </h2>
-     <p>
-      Set the greenhouse, garage or garden node&rsquo;s name, sensors, static IPv4 address and private credentials here. This runs entirely in your browser. Nothing is sent to the website operator.
-     </p>
+     <p class="eyebrow">05 / ONE-PAGE USB PROVISIONING</p>
+     <h2>Flash, configure and pair<br/><span class="accent-text">without copying secrets.</span></h2>
+     <p>Prepare the node once in this browser window. The same firmware works in a greenhouse, garage or garden. DHCP and a unique <code>.local</code> hostname are the recommended defaults; static IPv4 is optional.</p>
     </div>
     <div class="setup-grid">
      <div class="setup-panel">
       <form autocomplete="off" id="nodeConfigForm">
        <div class="setup-fields">
-        <label>
-         Node name
-         <input maxlength="24" name="nodeName" required="" value="Greenhouse"/>
-        </label>
-        <label>
-         Sensor #1 label
-         <input maxlength="24" name="insideName" required="" value="Inside"/>
-        </label>
-        <label>
-         Sensor #2 label
-         <input maxlength="24" name="outsideName" required="" value="Outside"/>
-        </label>
-        <label>
-         2.4 GHz Wi-Fi SSID
-         <input maxlength="32" name="ssid" required=""/>
-        </label>
-        <label>
-         Wi-Fi password
-         <input autocomplete="new-password" maxlength="63" name="wifiPassword" required="" type="password"/>
-        </label>
-        <label>
-         Static IPv4 address
-         <input name="ip" pattern="[0-9.]+" required="" value="192.168.100.60"/>
-        </label>
-        <label>
-         Gateway
-         <input name="gateway" pattern="[0-9.]+" required="" value="192.168.100.1"/>
-        </label>
-        <label>
-         Subnet mask
-         <input name="subnet" pattern="[0-9.]+" required="" value="255.255.255.0"/>
-        </label>
-        <label>
-         DNS
-         <input name="dns" pattern="[0-9.]+" required="" value="192.168.100.1"/>
-        </label>
-        <label>
-         API user
-         <input maxlength="20" name="apiUser" required="" value="station"/>
-        </label>
-        <label>
-         API password
-         <input autocomplete="off" maxlength="64" minlength="12" name="apiPassword" required="" type="password"/>
-        </label>
+        <label>Node name<input maxlength="24" name="nodeName" required value="Greenhouse"/></label>
+        <label>Sensor #1 label<input maxlength="24" name="insideName" required value="Inside"/></label>
+        <label>Sensor #2 label<input maxlength="24" name="outsideName" required value="Outside"/></label>
+        <label>2.4 GHz Wi-Fi SSID<input maxlength="32" name="ssid" required/></label>
+        <label>Wi-Fi password<input autocomplete="new-password" maxlength="63" name="wifiPassword" required type="password"/></label>
+        <label>Sensor sample interval, seconds<input min="15" max="3600" name="sampleSeconds" required type="number" value="60"/></label>
+        <label>Network mode<select name="networkMode"><option value="dhcp">DHCP + unique .local hostname (recommended)</option><option value="static">Advanced static IPv4</option></select></label>
+        <label>Device secret<input autocomplete="off" maxlength="64" name="secret" readonly type="password"/></label>
+       </div>
+       <div class="setup-fields" id="staticNetworkFields" hidden>
+        <label>Static IPv4 address<input name="ip" pattern="[0-9.]+" value="192.168.100.60"/></label>
+        <label>Gateway<input name="gateway" pattern="[0-9.]+" value="192.168.100.1"/></label>
+        <label>Subnet mask<input name="subnet" pattern="[0-9.]+" value="255.255.255.0"/></label>
+        <label>DNS<input name="dns" pattern="[0-9.]+" value="192.168.100.1"/></label>
        </div>
        <div class="setup-actions">
-        <button class="btn secondary" id="generateApiPassword" type="button">
-         Generate strong API password
-        </button>
-        <button class="btn secondary" id="copyApiPassword" type="button">Copy API password</button>
-        <button class="btn primary" id="writeNodeConfig" type="button">
-         Write settings via USB
-        </button>
+        <button class="btn secondary" id="regenerateNodeSecret" type="button">Generate another device secret</button>
+        <esp-web-install-button manifest="manifest-node-factory.json"><button class="btn secondary" slot="activate">1. Flash fresh node firmware</button><span slot="unsupported">Use desktop Chrome or Edge over HTTPS.</span></esp-web-install-button>
+        <button class="btn primary" id="writeNodeConfig" type="button">2. Write settings and download pairing profile</button>
+        <button class="btn secondary" id="verifyNodeConfig" type="button">3. Verify node over USB</button>
        </div>
       </form>
-      <p class="setup-status" id="nodeSetupStatus" role="status">
-       Prepare the fields before flashing. After installation, reconnect the device in Chrome or Edge and click &ldquo;Write settings via USB&rdquo;.
-      </p>
+      <p class="setup-status" id="nodeSetupStatus" role="status">Fill in the form before flashing. After installation, select the ESP32-C3 USB port once more and write the settings. A small <code>.node.json</code> pairing profile will download automatically.</p>
      </div>
      <div class="setup-steps">
-      <h3>
-       Three steps, no setup Wi-Fi
-      </h3>
+      <h3>What happens</h3>
       <ol>
-       <li>
-        <strong>
-         Prepare
-        </strong>
-        the values above and choose a unique static IP, e.g. .60 for the greenhouse or .61 for the garage. Make sure the subnet matches your router.
-       </li>
-       <li>
-        <strong>
-         Flash
-        </strong>
-        the ESP32-C3 firmware using the installer in the section above. After flashing, release the installer&rsquo;s serial port and reset/reconnect USB if necessary.
-       </li>
-       <li>
-        <strong>
-         Write over USB
-        </strong>
-        by clicking the button. Chrome/Edge requests access to the board&rsquo;s USB serial port. Firmware saves the values in NVS and restarts.
-       </li>
+       <li><strong>Flash</strong> the common ESP32-C3 firmware. It contains no home Wi-Fi password and never creates a setup hotspot.</li>
+       <li><strong>Configure by USB.</strong> The browser sends the values directly to the connected board. The node validates them, writes NVS and returns a positive acknowledgement.</li>
+       <li><strong>Import the downloaded profile</strong> in the weather station Settings tab. It contains the node ID, hostname, labels and a unique HMAC secret, but never the home Wi-Fi password.</li>
+       <li><strong>Verify.</strong> The USB status check reports whether configuration exists, Wi-Fi connected, an IP was assigned and each DHT11 has produced a fresh sample.</li>
       </ol>
-      <p>
-       The node only serves authenticated
-       <code>
-        /api/v1/readings
-       </code>
-       and
-       <code>
-        /api/v1/health
-       </code>
-       on the local network. There is no configuration hotspot or remote configuration endpoint.
-      </p>
-      <p>
-       Finally, enter the
-       <strong>
-        same IP, API user and password
-       </strong>
-       in your station&rsquo;s local settings page. Open station setup by holding the rotary button for 2.5 seconds. This is not an encrypted service: use trusted WPA2/WPA3 Wi-Fi and never expose port 80 to the Internet.
-      </p>
-      <p class="subtle">
-       USB configuration is not embedded in the compiled firmware file. The web installer flashes the same firmware to every C3; the settings are sent to the connected board afterwards and remain private.
-      </p>
+      <p>The node measures both DHT11 sensors in the background and serves the cached result immediately. Requests from the station are authenticated with HMAC-SHA256; the secret itself is not transmitted over Wi-Fi.</p>
+      <p>Use a trusted home or IoT network that allows local clients to communicate. A typical isolated guest network can block the station, phone and nodes from seeing one another.</p>
+      <p class="subtle">Web Serial works only from a secure HTTPS page in desktop Chrome or Edge. USB provisioning and profile generation happen locally in your browser.</p>
      </div>
     </div>
    </section>
    <section class="section wrap open-source">
     <p class="eyebrow">
-     05 / BUILT TO SHARE
+     06 / BUILT TO SHARE
     </p>
     <h2>
      Take it. Build it.

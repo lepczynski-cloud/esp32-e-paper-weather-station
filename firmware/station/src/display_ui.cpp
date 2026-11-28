@@ -66,7 +66,7 @@ void printCentered(const int16_t left, const int16_t right,
 bool drawQr(const char* content, const int16_t left, const int16_t top,
             const int16_t maxPixels) {
   if (content == nullptr || *content == '\0') return false;
-  constexpr uint8_t version = 4;
+  constexpr uint8_t version = 5;
   const uint16_t bufferSize = qrcode_getBufferSize(version);
   uint8_t* modules = static_cast<uint8_t*>(malloc(bufferSize));
   if (modules == nullptr) return false;
@@ -438,8 +438,9 @@ void renderGallery(const uint8_t* bitmap) {
   display.hibernate();
 }
 
-void renderInfo(const String& lastIp, const uint32_t uptimeMinutes,
-                const bool portalActive) {
+void renderInfo(const String& lastIp, const String& hostname,
+                const String& panelUrl, const uint32_t uptimeMinutes,
+                const bool apActive) {
   display.init(0, firstDisplayRefresh, 10, false);
   firstDisplayRefresh = false;
   display.setRotation(AppConfig::kDisplayRotation);
@@ -456,41 +457,39 @@ void renderInfo(const String& lastIp, const uint32_t uptimeMinutes,
     setFont(&FreeMonoBold9pt7b);
     printText(22, 76, "VERSION");
     printText(22, 103, "HOME IP");
-    printText(22, 130, "LOCATION");
-    printText(22, 157, "REFRESH");
-    printText(22, 184, "NODES");
+    printText(22, 130, "HOSTNAME");
+    printText(22, 157, "LOCATION");
+    printText(22, 184, "REFRESH");
     printText(22, 211, "PANEL");
 
-    char line[110] = {};
+    char line[120] = {};
     setFont(&FreeMono9pt7b);
     snprintf(line, sizeof(line), "%s | uptime %lum", ProjectInfo::kVersion,
              static_cast<unsigned long>(uptimeMinutes));
     printText(148, 76, line);
     printText(148, 103,
               lastIp.isEmpty() ? "not connected" : lastIp.c_str());
+    printText(148, 130, hostname.c_str());
     snprintf(line, sizeof(line), "%s | %.4f,%.4f", cfg.city.c_str(),
              cfg.latitude, cfg.longitude);
-    printText(148, 130, line);
+    printText(148, 157, line);
     snprintf(line, sizeof(line), "weather %um | sensors %um | pictures %um",
              cfg.weatherMinutes, cfg.sensorMinutes, cfg.galleryMinutes);
-    printText(148, 157, line);
-    snprintf(line, sizeof(line), "%u remote nodes | local DHT11",
-             cfg.nodeCount);
     printText(148, 184, line);
-    printText(148, 211,
-              portalActive ? "OPEN at 192.168.4.1"
-                           : "hold knob 2.5s to open AP");
+    snprintf(line, sizeof(line), "%s%s", panelUrl.c_str(),
+             apActive ? " | fallback AP ON" : "");
+    printText(148, 211, line);
 
     display.drawLine(20, 224, 525, 224, GxEPD_BLACK);
     setFont(&FreeMono9pt7b);
     printText(22, 249, "Click back | MENU weather | EXIT gallery");
 
-    drawQr(ProjectInfo::kPortalUrl, 542, 55, 112);
+    drawQr(panelUrl.c_str(), 542, 55, 112);
     drawQr(ProjectInfo::kProjectUrl, 670, 55, 112);
     setFont(&FreeMono9pt7b);
     printCentered(540, 662, 186, "PANEL");
     printCentered(666, 788, 186, "PROJECT");
-    printCentered(535, 788, 217, "Scan after opening the setup AP");
+    printCentered(535, 788, 217, "LOCAL MANAGEMENT");
     printCentered(535, 788, 241, "PROJECT WEBSITE");
   } while (display.nextPage());
   display.hibernate();

@@ -35,13 +35,76 @@ bool printable(const String& value, const size_t maxLength,
   return true;
 }
 
-bool localHost(const String& ip) {
-  IPAddress address;
-  if (!address.fromString(ip)) return false;
-  const uint8_t a = address[0];
-  const uint8_t b = address[1];
-  return a == 10 || (a == 172 && b >= 16 && b <= 31) ||
-         (a == 192 && b == 168);
+bool validIdentifier(const String& value, const size_t maxLength,
+                     const bool allowEmpty = false) {
+  if (value.isEmpty()) return allowEmpty;
+  if (value.length() > maxLength) return false;
+  for (size_t i = 0; i < value.length(); ++i) {
+    const char c = value[i];
+    if (!((c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') ||
+          (c >= '0' && c <= '9') || c == '-')) {
+      return false;
+    }
+  }
+  return true;
+}
+
+bool validHost(const String& value) {
+  if (value.isEmpty() || value.length() > 96 || value.startsWith("http://") ||
+      value.startsWith("https://") || value.indexOf('/') >= 0 ||
+      value.indexOf(' ') >= 0) {
+    return false;
+  }
+  for (size_t i = 0; i < value.length(); ++i) {
+    const char c = value[i];
+    if (!((c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') ||
+          (c >= '0' && c <= '9') || c == '.' || c == '-' || c == '_')) {
+      return false;
+    }
+  }
+  return true;
+}
+
+bool validSecret(const String& value) {
+  if (value.length() != 64) return false;
+  for (size_t i = 0; i < value.length(); ++i) {
+    const char c = value[i];
+    if (!((c >= '0' && c <= '9') || (c >= 'a' && c <= 'f') ||
+          (c >= 'A' && c <= 'F'))) {
+      return false;
+    }
+  }
+  return true;
+}
+
+String existingSecret(const String& id, const String& host,
+                      const uint8_t preferredIndex) {
+  if (preferredIndex < settings.nodeCount) {
+    const NodeConfig& candidate = settings.nodes[preferredIndex];
+    if ((!id.isEmpty() && candidate.id == id) ||
+        (!host.isEmpty() && candidate.host == host)) {
+      return candidate.secret;
+    }
+  }
+  for (uint8_t i = 0; i < settings.nodeCount; ++i) {
+    const NodeConfig& candidate = settings.nodes[i];
+    if ((!id.isEmpty() && candidate.id == id) ||
+        (!host.isEmpty() && candidate.host == host)) {
+      return candidate.secret;
+    }
+  }
+  return String();
+}
+
+void loadNode(JsonVariantConst item, NodeConfig& node) {
+  node.id = String(item["id"] | "");
+  node.name = String(item["name"] | "Node");
+  node.host = item["host"].isNull() ? String(item["ip"] | "")
+                                      : item["host"].as<String>();
+  node.secret = String(item["secret"] | "");
+  node.insideLabel = String(item["insideLabel"] | "Inside");
+  node.outsideLabel = String(item["outsideLabel"] | "Outside");
+  node.enabled = item["enabled"] | true;
 }
 }  // namespace
 
@@ -55,7 +118,14 @@ String deviceId() {
 
 String setupSSID() { return String("Epaper-Setup-") + deviceId(); }
 
+String hostname() {
+  String value = String("weather-station-") + deviceId();
+  value.toLowerCase();
+  return value;
+}
+
 void begin() {
+  settings = StationSettings();
   Preferences store;
   if (store.begin("ws-settings", true)) {
     const String text = store.getString("json", "");
@@ -71,22 +141,14 @@ void begin() {
         settings.latitude = data["latitude"] | 52.4064f;
         settings.longitude = data["longitude"] | 16.9252f;
         settings.weatherMinutes = data["weatherMinutes"] | 60;
-        settings.sensorMinutes = data["sensorMinutes"] | 60;
+        settings.sensorMinutes = data["sensorMinutes"] | 15;
         settings.galleryMinutes = data["galleryMinutes"] | 30;
         settings.bootGallery = data["bootGallery"] | false;
-        settings.wifiAlwaysOn = data["wifiAlwaysOn"] | false;
 
         JsonArrayConst nodes = data["nodes"].as<JsonArrayConst>();
         for (JsonVariantConst item : nodes) {
           if (settings.nodeCount >= AppConfig::kMaxNodes) break;
-          NodeConfig& node = settings.nodes[settings.nodeCount++];
-          node.name = String(item["name"] | "Node");
-          node.ip = String(item["ip"] | "");
-          node.user = String(item["user"] | "station");
-          node.password = String(item["password"] | "");
-          node.insideLabel = String(item["insideLabel"] | "Inside");
-          node.outsideLabel = String(item["outsideLabel"] | "Outside");
-          node.enabled = item["enabled"] | true;
+          loadNode(item, settings.nodes[settings.nodeCount++]);
         }
       }
     }
@@ -111,6 +173,7 @@ void begin() {
 
 bool save() {
   JsonDocument doc;
+  doc["schema"] = 2;
   doc["ssid"] = settings.ssid;
   doc["wifiPassword"] = settings.wifiPassword;
   doc["apPassword"] = settings.apPassword;
@@ -123,16 +186,15 @@ bool save() {
   doc["sensorMinutes"] = settings.sensorMinutes;
   doc["galleryMinutes"] = settings.galleryMinutes;
   doc["bootGallery"] = settings.bootGallery;
-  doc["wifiAlwaysOn"] = settings.wifiAlwaysOn;
 
   JsonArray nodes = doc["nodes"].to<JsonArray>();
   for (uint8_t i = 0; i < settings.nodeCount; ++i) {
     JsonObject item = nodes.add<JsonObject>();
     const NodeConfig& node = settings.nodes[i];
+    item["id"] = node.id;
     item["name"] = node.name;
-    item["ip"] = node.ip;
-    item["user"] = node.user;
-    item["password"] = node.password;
+    item["host"] = node.host;
+    item["secret"] = node.secret;
     item["insideLabel"] = node.insideLabel;
     item["outsideLabel"] = node.outsideLabel;
     item["enabled"] = node.enabled;
@@ -140,7 +202,7 @@ bool save() {
 
   String result;
   serializeJson(doc, result);
-  if (result.length() > 6500) return false;
+  if (result.length() > 7500) return false;
 
   Preferences store;
   if (!store.begin("ws-settings", false)) return false;
@@ -155,6 +217,7 @@ void writePublicJson(JsonDocument& doc) {
   doc["projectUrl"] = ProjectInfo::kProjectUrl;
   doc["repositoryUrl"] = ProjectInfo::kRepositoryUrl;
   doc["setupSsid"] = setupSSID();
+  doc["hostname"] = hostname() + ".local";
   doc["portalUser"] = ProjectInfo::kPortalUser;
   doc["ssid"] = settings.ssid;
   doc["hasWifiPassword"] = !settings.wifiPassword.isEmpty();
@@ -168,20 +231,23 @@ void writePublicJson(JsonDocument& doc) {
   doc["sensorMinutes"] = settings.sensorMinutes;
   doc["galleryMinutes"] = settings.galleryMinutes;
   doc["bootGallery"] = settings.bootGallery;
-  doc["wifiAlwaysOn"] = settings.wifiAlwaysOn;
   doc["ip"] = WiFi.localIP().toString();
 
   JsonArray nodes = doc["nodes"].to<JsonArray>();
   for (uint8_t i = 0; i < settings.nodeCount; ++i) {
     const NodeConfig& node = settings.nodes[i];
     JsonObject item = nodes.add<JsonObject>();
+    item["id"] = node.id;
     item["name"] = node.name;
-    item["ip"] = node.ip;
-    item["user"] = node.user;
-    item["hasPassword"] = !node.password.isEmpty();
+    item["host"] = node.host;
+    item["hasSecret"] = validSecret(node.secret);
     item["insideLabel"] = node.insideLabel;
     item["outsideLabel"] = node.outsideLabel;
     item["enabled"] = node.enabled;
+    item["pairingRequired"] = node.enabled &&
+                              (!validIdentifier(node.id, 24) ||
+                               !validHost(node.host) ||
+                               !validSecret(node.secret));
   }
 }
 
@@ -242,15 +308,10 @@ bool applyJson(JsonVariantConst source, String& error) {
     return false;
   }
 
-  if (!source["latitude"].isNull()) {
-    next.latitude = source["latitude"].as<float>();
-  }
-  if (!source["longitude"].isNull()) {
-    next.longitude = source["longitude"].as<float>();
-  }
+  if (!source["latitude"].isNull()) next.latitude = source["latitude"].as<float>();
+  if (!source["longitude"].isNull()) next.longitude = source["longitude"].as<float>();
   if (!isfinite(next.latitude) || next.latitude < -90 || next.latitude > 90 ||
-      !isfinite(next.longitude) || next.longitude < -180 ||
-      next.longitude > 180) {
+      !isfinite(next.longitude) || next.longitude < -180 || next.longitude > 180) {
     error = "Invalid coordinates";
     return false;
   }
@@ -264,60 +325,62 @@ bool applyJson(JsonVariantConst source, String& error) {
   if (!source["galleryMinutes"].isNull()) {
     next.galleryMinutes = source["galleryMinutes"].as<int>();
   }
-  if (next.weatherMinutes < 15 || next.weatherMinutes > 1440 ||
-      next.sensorMinutes < 5 || next.sensorMinutes > 1440 ||
+  if (next.weatherMinutes < 10 || next.weatherMinutes > 1440 ||
+      next.sensorMinutes < 1 || next.sensorMinutes > 1440 ||
       next.galleryMinutes < 5 || next.galleryMinutes > 1440) {
-    error = "Refresh intervals out of range";
+    error = "Refresh intervals are outside the allowed range";
     return false;
   }
 
   if (!source["bootGallery"].isNull()) {
     next.bootGallery = source["bootGallery"].as<bool>();
   }
-  if (!source["wifiAlwaysOn"].isNull()) {
-    next.wifiAlwaysOn = source["wifiAlwaysOn"].as<bool>();
-  }
 
   if (!source["nodes"].isNull()) {
-    JsonArrayConst nodes = source["nodes"].as<JsonArrayConst>();
-    if (nodes.isNull() || nodes.size() > AppConfig::kMaxNodes) {
-      error = "Too many nodes (max 8)";
+    if (!source["nodes"].is<JsonArrayConst>()) {
+      error = "Invalid node list";
       return false;
     }
-
+    const JsonArrayConst nodes = source["nodes"].as<JsonArrayConst>();
+    if (nodes.size() > AppConfig::kMaxNodes) {
+      error = "Invalid node list";
+      return false;
+    }
     next.nodeCount = 0;
+    uint8_t sourceIndex = 0;
     for (JsonVariantConst item : nodes) {
       NodeConfig node;
-      node.name = String(item["name"] | "");
-      node.ip = String(item["ip"] | "");
-      node.user = String(item["user"] | "station");
+      node.id = String(item["id"] | "");
+      node.name = String(item["name"] | "Node");
+      node.host = String(item["host"] | "");
       node.insideLabel = String(item["insideLabel"] | "Inside");
       node.outsideLabel = String(item["outsideLabel"] | "Outside");
       node.enabled = item["enabled"] | true;
-
-      const String password = item["password"] | "";
-      if (password.isEmpty() && next.nodeCount < settings.nodeCount &&
-          settings.nodes[next.nodeCount].ip == node.ip) {
-        node.password = settings.nodes[next.nodeCount].password;
-      } else {
-        node.password = password;
+      node.secret = String(item["secret"] | "");
+      if (node.secret.isEmpty()) {
+        node.secret = existingSecret(node.id, node.host, sourceIndex);
       }
 
-      if (!printable(node.name, 16) ||
-          !printable(node.insideLabel, 14) ||
-          !printable(node.outsideLabel, 14) ||
-          !printable(node.user, 20) ||
-          !printable(node.password, 64, true) || !localHost(node.ip)) {
-        error = "Invalid node entry; use private LAN IPv4 and short names";
+      if (!printable(node.name, 24) || !printable(node.insideLabel, 24) ||
+          !printable(node.outsideLabel, 24)) {
+        error = "Invalid node name or sensor label";
+        return false;
+      }
+      if (node.enabled &&
+          (!validIdentifier(node.id, 24) || !validHost(node.host) ||
+           !validSecret(node.secret))) {
+        error = String("Node '") + node.name +
+                "' requires a valid imported profile (ID, host and secret)";
         return false;
       }
       next.nodes[next.nodeCount++] = node;
+      ++sourceIndex;
     }
   }
 
   settings = next;
   if (!save()) {
-    error = "Could not save settings";
+    error = "Could not save settings to NVS";
     return false;
   }
   return true;

@@ -1,53 +1,90 @@
 # ESP32-C3 Super Mini dual-DHT11 node
 
-One read-only Wi-Fi sensor server on every ESP32-C3. Flash the **same firmware**
-to each board, then provision its **own fixed IPv4, name, sensor labels and
-API credentials through physical USB serial**, using the main project's
-public website. No SoftAP and no DHCP exist in the sensor-node firmware.
+Firmware version **4.4.0** turns an ESP32-C3 Super Mini into a read-only Wi-Fi
+sensor node with two independent DHT11 inputs. Flash the same firmware to every
+node, then give each device its own name and sensor labels through physical USB.
+The node never creates a setup access point.
 
 | ESP32-C3 | DHT11 #1 | DHT11 #2 |
 | --- | --- | --- |
 | 3V3 | VCC | VCC |
 | GND | GND | GND |
-| GPIO4 | DATA | - |
-| GPIO5 | - | DATA |
+| GPIO4 | DATA | not connected |
+| GPIO5 | not connected | DATA |
 
-Use a 4.7–10 kΩ pull-up per bare DHT11. Many three-pin breakout boards already
-include the resistor. Keep outdoor electronics in a ventilated, rainproof
-housing and do not share the two sensor data wires.
+Use a 4.7 to 10 kOhm pull-up per bare DHT11. Many three-pin breakout boards
+already include the resistor. Keep outdoor electronics in a ventilated,
+rain-protected enclosure and never share the two DATA lines.
 
-To compile/open in CLion: `platformio.ini`, then:
+## Build
 
-```
+```sh
 pio run -d firmware/sensor-node
 pio run -d firmware/sensor-node -t upload
 ```
 
-After flashing, open `https://weather-station.lepczynski.it/#node-setup` in
-Chrome/Edge, set the static IP (e.g. 192.168.100.60), subnet, router gateway,
-DNS, Wi-Fi SSID/password and a unique API password for the node. After the
-web flasher releases USB, select the serial port in the **Write settings via
-USB** button. The node saves the settings to NVS and reboots.
+## USB configuration
 
-USB provisioning message (newline-terminated JSON, 115200 baud) uses
-`command`, `ssid`, `wifiPassword`, `nodeName`, `insideName`, `outsideName`,
-`apiUser`, `apiPassword`, `ip`, `gateway`, `subnet`, `dns`. Avoid pasting real
-passwords into public logs. All fields are validated; API key is at least 12
-characters, and a valid private static IPv4 address is required.
+Open `https://weather-station.lepczynski.it/#node-setup` in desktop Chrome or
+Edge. The one-page tool can flash, configure and verify the node.
 
-To check from your trusted LAN:
+Enter:
 
+- node name,
+- both sensor labels,
+- home Wi-Fi SSID and password,
+- sample interval,
+- DHCP or optional advanced static IPv4 settings.
+
+A random 256-bit device secret is generated in the browser. It is written to
+NVS together with the node configuration. After the node acknowledges a
+successful NVS write, the browser downloads a `.node.json` pairing profile.
+Import that profile in the main station Settings tab. The profile does not
+contain the home Wi-Fi password.
+
+The recommended network mode is DHCP. Each node publishes a unique hostname:
+
+```text
+weather-node-xxxxxx.local
 ```
-curl -u station:YOUR_API_PASSWORD http://192.168.100.60/api/v1/health
-curl -u station:YOUR_API_PASSWORD http://192.168.100.60/api/v1/readings
+
+A static IPv4 address is available only for networks that require it.
+
+## Verification
+
+After configuration, reconnect over USB and click **Verify node over USB**. The
+status response includes:
+
+- saved configuration state,
+- Wi-Fi connection state,
+- assigned IP,
+- `.local` hostname,
+- RSSI,
+- first and second sensor status.
+
+This confirmation is separate from the initial NVS-write acknowledgement, so a
+successful save is not confused with a successful Wi-Fi connection.
+
+## Runtime behaviour
+
+The node measures both DHT11 sensors in the background every 60 seconds by
+default. Failed measurements are retried up to four times with 2.2-second
+spacing while the web server remains responsive. The station receives the
+latest cached result immediately.
+
+Read-only routes:
+
+```text
+GET /api/v1/health
+GET /api/v1/readings
 ```
 
-First request may take up to ~9 seconds while both DHT11s are read with
-retries; for 30 seconds the node returns the same sample. Each sensor has its
-own `valid`/`fresh` status. HTTP returns only readings and health. **No remote
-configuration HTTP route**, no open access point and no MQTT or cloud
-connection. The ESP32-C3 uses Wi-Fi modem sleep; it does not deep-sleep since
-it must be reachable on demand.
+Requests require `X-Node-Id`, a random nonce and an HMAC-SHA256 signature. The
+pairing secret is never transmitted over Wi-Fi. There is no remote endpoint for
+changing Wi-Fi, network settings or credentials.
 
-The sensor-node source code is MIT-licensed. Never forward its HTTP port to the
-Internet. Use a secure, trusted LAN and unique API credentials.
+The node uses Wi-Fi modem sleep and reconnects automatically. Never forward its
+HTTP port to the Internet. Use a trusted home or IoT LAN that permits client to
+client communication.
+
+The sensor-node source code is MIT licensed.

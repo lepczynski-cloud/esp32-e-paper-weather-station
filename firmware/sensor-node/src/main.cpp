@@ -1,33 +1,42 @@
 // SPDX-License-Identifier: MIT
-// Independent ESP32-C3 dual DHT11 node: USB-only provisioning, static IPv4,
-// authenticated read-only HTTP endpoints. No SoftAP, DHCP, or web config API.
+// Independent ESP32-C3 dual-DHT11 node. USB-only provisioning, DHCP by
+// default, optional static IPv4, mDNS discovery and HMAC-authenticated
+// read-only HTTP endpoints. The node never creates a configuration AP.
 #include <Arduino.h>
 #include <ArduinoJson.h>
 #include <DHT.h>
+#include <ESPmDNS.h>
 #include <Preferences.h>
 #include <WebServer.h>
 #include <WiFi.h>
 #include <esp_system.h>
+#include <mbedtls/md.h>
 #include <math.h>
 
 namespace {
+constexpr char kFirmwareVersion[] = "4.4.0";
 constexpr int kInsidePin = 4;
 constexpr int kOutsidePin = 5;
 constexpr uint8_t kDhtAttempts = 4;
-constexpr uint32_t kSampleCacheMs = 30000;
+constexpr uint32_t kDhtRetryMs = 2200;
 constexpr uint32_t kReconnectMs = 10000;
-constexpr size_t kMaxCommandBytes = 1600;
+constexpr uint32_t kStartupSampleDelayMs = 2500;
+constexpr size_t kMaxCommandBytes = 2400;
+constexpr uint8_t kRememberedNonces = 8;
 
 struct Configuration {
-  String ssid, wifiPassword, apiPassword;
+  String ssid;
+  String wifiPassword;
+  String secret;
   String nodeName = "Greenhouse";
   String insideName = "Inside";
   String outsideName = "Outside";
-  String apiUser = "station";
+  bool useStatic = false;
   IPAddress ip {192, 168, 100, 60};
   IPAddress gateway {192, 168, 100, 1};
   IPAddress subnet {255, 255, 255, 0};
   IPAddress dns {192, 168, 100, 1};
+  uint16_t sampleSeconds = 60;
   bool configured = false;
 } config;
 
@@ -35,21 +44,65 @@ struct Sample {
   float temperature = NAN;
   float humidity = NAN;
   uint32_t atMs = 0;
+  bool valid = false;
   bool fresh = false;
 };
-Sample inside, outside;
-DHT dhtInside(kInsidePin, DHT11), dhtOutside(kOutsidePin, DHT11);
+
+struct SamplingCycle {
+  bool active = false;
+  uint8_t attempt = 0;
+  uint32_t nextAttemptAt = 0;
+} sampling;
+
+Sample inside;
+Sample outside;
+DHT dhtInside(kInsidePin, DHT11);
+DHT dhtOutside(kOutsidePin, DHT11);
 WebServer server(80);
 bool serverStarted = false;
-uint32_t lastWifiAttempt = 0, lastSample = 0, sampleId = 0;
-bool haveSample = false;
+bool mdnsStarted = false;
+uint32_t lastWifiAttempt = 0;
+uint32_t nextSampleAt = 0;
+uint32_t sampleId = 0;
+uint32_t restartAt = 0;
 String serialBuffer;
+String recentNonces[kRememberedNonces];
+uint8_t nonceCursor = 0;
 
-bool printable(const String& value, size_t maxLen, bool allowEmpty = false) {
-  if (value.length() > maxLen || (!allowEmpty && value.isEmpty())) return false;
+String nodeId() {
+  const uint64_t mac = ESP.getEfuseMac();
+  char value[9] = {};
+  snprintf(value, sizeof(value), "%06lX",
+           static_cast<unsigned long>(mac & 0xFFFFFF));
+  return String(value);
+}
+
+String hostname() {
+  String value = String("weather-node-") + nodeId();
+  value.toLowerCase();
+  return value;
+}
+
+bool printable(const String& value, const size_t maxLength,
+               const bool allowEmpty = false) {
+  if (value.length() > maxLength || (!allowEmpty && value.isEmpty())) {
+    return false;
+  }
   for (size_t i = 0; i < value.length(); ++i) {
-    const uint8_t c = static_cast<uint8_t>(value[i]);
-    if (c < 32 || c == 127) return false;
+    const uint8_t character = static_cast<uint8_t>(value[i]);
+    if (character < 32 || character == 127) return false;
+  }
+  return true;
+}
+
+bool validSecret(const String& value) {
+  if (value.length() != 64) return false;
+  for (size_t i = 0; i < value.length(); ++i) {
+    const char c = value[i];
+    if (!((c >= '0' && c <= '9') || (c >= 'a' && c <= 'f') ||
+          (c >= 'A' && c <= 'F'))) {
+      return false;
+    }
   }
   return true;
 }
@@ -58,18 +111,32 @@ uint32_t addressNumber(const IPAddress& address) {
   return (uint32_t(address[0]) << 24) | (uint32_t(address[1]) << 16) |
          (uint32_t(address[2]) << 8) | address[3];
 }
-bool validNetwork(const Configuration& n) {
-  const uint32_t ip = addressNumber(n.ip), gw = addressNumber(n.gateway);
-  const uint32_t mask = addressNumber(n.subnet);
+
+bool validStaticNetwork(const Configuration& value) {
+  const uint32_t ip = addressNumber(value.ip);
+  const uint32_t gateway = addressNumber(value.gateway);
+  const uint32_t mask = addressNumber(value.subnet);
   const uint32_t inverse = ~mask;
   if (!mask || !inverse || (inverse & (inverse + 1)) != 0) return false;
-  if ((ip & mask) != (gw & mask)) return false;
+  if ((ip & mask) != (gateway & mask)) return false;
   if ((ip & inverse) == 0 || (ip & inverse) == inverse) return false;
-  if (n.ip == n.gateway || n.ip[0] >= 224 || n.ip[0] == 0) return false;
-  // Station clients only accept RFC1918 addresses, match that policy here.
-  const uint8_t first = n.ip[0], second = n.ip[1];
+  if (value.ip == value.gateway || value.ip[0] >= 224 || value.ip[0] == 0) {
+    return false;
+  }
+  const uint8_t first = value.ip[0];
+  const uint8_t second = value.ip[1];
   return first == 10 || (first == 172 && second >= 16 && second <= 31) ||
          (first == 192 && second == 168);
+}
+
+bool validConfiguration(const Configuration& value) {
+  return printable(value.ssid, 32) &&
+         printable(value.wifiPassword, 63, true) &&
+         printable(value.nodeName, 24) &&
+         printable(value.insideName, 24) &&
+         printable(value.outsideName, 24) && validSecret(value.secret) &&
+         value.sampleSeconds >= 15 && value.sampleSeconds <= 3600 &&
+         (!value.useStatic || validStaticNetwork(value));
 }
 
 void loadConfig() {
@@ -78,6 +145,7 @@ void loadConfig() {
   const String text = nvs.getString("json", "");
   nvs.end();
   if (text.isEmpty()) return;
+
   JsonDocument json;
   if (deserializeJson(json, text)) return;
   config.ssid = String(json["ssid"] | "");
@@ -85,35 +153,35 @@ void loadConfig() {
   config.nodeName = String(json["nodeName"] | "Greenhouse");
   config.insideName = String(json["insideName"] | "Inside");
   config.outsideName = String(json["outsideName"] | "Outside");
-  config.apiUser = String(json["apiUser"] | "station");
-  config.apiPassword = String(json["apiPassword"] | "");
+  config.secret = String(json["secret"] | "");
+  config.useStatic = json["useStatic"] | false;
+  config.sampleSeconds = json["sampleSeconds"] | 60;
   IPAddress parsed;
   if (parsed.fromString(String(json["ip"] | ""))) config.ip = parsed;
   if (parsed.fromString(String(json["gateway"] | ""))) config.gateway = parsed;
   if (parsed.fromString(String(json["subnet"] | ""))) config.subnet = parsed;
   if (parsed.fromString(String(json["dns"] | ""))) config.dns = parsed;
-  config.configured = printable(config.ssid, 32) &&
-                      printable(config.wifiPassword, 63, true) &&
-                      printable(config.nodeName, 24) &&
-                      printable(config.apiUser, 20) &&
-                      printable(config.apiPassword, 64) &&
-                      config.apiPassword.length() >= 12 && validNetwork(config);
+  config.configured = validConfiguration(config);
 }
 
-bool persist(const Configuration& n) {
+bool persist(const Configuration& value) {
   JsonDocument json;
-  json["ssid"] = n.ssid;
-  json["wifiPassword"] = n.wifiPassword;
-  json["nodeName"] = n.nodeName;
-  json["insideName"] = n.insideName;
-  json["outsideName"] = n.outsideName;
-  json["apiUser"] = n.apiUser;
-  json["apiPassword"] = n.apiPassword;
-  json["ip"] = n.ip.toString();
-  json["gateway"] = n.gateway.toString();
-  json["subnet"] = n.subnet.toString();
-  json["dns"] = n.dns.toString();
-  String text; serializeJson(json, text);
+  json["schema"] = 2;
+  json["ssid"] = value.ssid;
+  json["wifiPassword"] = value.wifiPassword;
+  json["nodeName"] = value.nodeName;
+  json["insideName"] = value.insideName;
+  json["outsideName"] = value.outsideName;
+  json["secret"] = value.secret;
+  json["useStatic"] = value.useStatic;
+  json["ip"] = value.ip.toString();
+  json["gateway"] = value.gateway.toString();
+  json["subnet"] = value.subnet.toString();
+  json["dns"] = value.dns.toString();
+  json["sampleSeconds"] = value.sampleSeconds;
+  String text;
+  serializeJson(json, text);
+
   Preferences nvs;
   if (!nvs.begin("node-settings", false)) return false;
   const size_t size = nvs.putString("json", text);
@@ -121,59 +189,113 @@ bool persist(const Configuration& n) {
   return size == text.length();
 }
 
-void serialResponse(bool ok, const char* message) {
+void addStatusFields(JsonDocument& response) {
+  response["firmware"] = kFirmwareVersion;
+  response["nodeId"] = nodeId();
+  response["nodeName"] = config.nodeName;
+  response["hostname"] = hostname() + ".local";
+  response["configured"] = config.configured;
+  response["networkMode"] = config.useStatic ? "static" : "dhcp";
+  response["wifiConnected"] = WiFi.status() == WL_CONNECTED;
+  response["ip"] = WiFi.status() == WL_CONNECTED
+                       ? WiFi.localIP().toString()
+                       : (config.useStatic ? config.ip.toString() : "");
+  response["rssi"] = WiFi.status() == WL_CONNECTED ? WiFi.RSSI() : 0;
+  response["sampleId"] = sampleId;
+  response["sampling"] = sampling.active;
+  response["insideValid"] = inside.valid;
+  response["insideFresh"] = inside.fresh;
+  response["outsideValid"] = outside.valid;
+  response["outsideFresh"] = outside.fresh;
+}
+
+void serialResponse(const bool ok, const char* message,
+                    const bool includeStatus = true) {
   JsonDocument response;
   response["ok"] = ok;
   response["message"] = message;
-  if (ok) { response["node"] = config.nodeName; response["ip"] = config.ip.toString(); }
+  if (includeStatus) addStatusFields(response);
   serializeJson(response, Serial);
   Serial.println();
   Serial.flush();
 }
 
-void processSerial(const String& payload) {
-  JsonDocument data;
-  if (deserializeJson(data, payload) || String(data["command"] | "") != "configure") {
-    serialResponse(false, "Expected JSON with command=configure"); return;
-  }
+bool parseStaticAddress(JsonVariantConst data, const char* key,
+                        IPAddress& destination) {
+  return destination.fromString(String(data[key] | ""));
+}
+
+void processConfigure(JsonVariantConst data) {
   Configuration next;
   next.ssid = String(data["ssid"] | "");
   next.wifiPassword = String(data["wifiPassword"] | "");
   next.nodeName = String(data["nodeName"] | "");
   next.insideName = String(data["insideName"] | "");
   next.outsideName = String(data["outsideName"] | "");
-  next.apiUser = String(data["apiUser"] | "station");
-  next.apiPassword = String(data["apiPassword"] | "");
-  if (!next.ip.fromString(String(data["ip"] | "")) ||
-      !next.gateway.fromString(String(data["gateway"] | "")) ||
-      !next.subnet.fromString(String(data["subnet"] | "")) ||
-      !next.dns.fromString(String(data["dns"] | ""))) {
-    serialResponse(false, "Invalid IPv4 settings"); return;
+  next.secret = String(data["secret"] | "");
+  next.useStatic = data["useStatic"] | false;
+  next.sampleSeconds = data["sampleSeconds"] | 60;
+
+  if (next.useStatic &&
+      (!parseStaticAddress(data, "ip", next.ip) ||
+       !parseStaticAddress(data, "gateway", next.gateway) ||
+       !parseStaticAddress(data, "subnet", next.subnet) ||
+       !parseStaticAddress(data, "dns", next.dns))) {
+    serialResponse(false, "Invalid static IPv4 settings");
+    return;
   }
-  if (!printable(next.ssid, 32) || !printable(next.wifiPassword, 63, true) ||
-      !printable(next.nodeName, 24) || !printable(next.insideName, 24) ||
-      !printable(next.outsideName, 24) || !printable(next.apiUser, 20) ||
-      !printable(next.apiPassword, 64) || next.apiPassword.length() < 12 ||
-      !validNetwork(next)) {
-    serialResponse(false, "Invalid fields, credentials or static IPv4 subnet"); return;
+  if (!validConfiguration(next)) {
+    serialResponse(false,
+                   "Invalid fields, Wi-Fi credentials, secret or network settings");
+    return;
   }
+
   next.configured = true;
-  if (!persist(next)) { serialResponse(false, "NVS write failed"); return; }
+  if (!persist(next)) {
+    serialResponse(false, "NVS write failed");
+    return;
+  }
   config = next;
-  serialResponse(true, "Configuration saved. Restarting with STATIC IPv4; Wi-Fi AP disabled.");
-  delay(800);
-  ESP.restart();
+  serialResponse(true,
+                 "Configuration saved and verified in NVS. The node will restart.");
+  restartAt = millis() + 1200;
+}
+
+void processSerial(const String& payload) {
+  JsonDocument data;
+  if (deserializeJson(data, payload)) {
+    serialResponse(false, "Invalid JSON command");
+    return;
+  }
+  const String command = data["command"] | "";
+  if (command == "configure") {
+    processConfigure(data.as<JsonVariantConst>());
+  } else if (command == "status") {
+    serialResponse(true, "Node status");
+  } else if (command == "factory-reset") {
+    Preferences nvs;
+    if (nvs.begin("node-settings", false)) {
+      nvs.clear();
+      nvs.end();
+      serialResponse(true, "Configuration erased. Restarting.", false);
+      restartAt = millis() + 800;
+    } else {
+      serialResponse(false, "Could not open NVS");
+    }
+  } else {
+    serialResponse(false, "Expected command configure, status or factory-reset");
+  }
 }
 
 void pollSerial() {
   while (Serial.available() > 0) {
-    const char ch = static_cast<char>(Serial.read());
-    if (ch == '\r') continue;
-    if (ch == '\n') {
+    const char character = static_cast<char>(Serial.read());
+    if (character == '\r') continue;
+    if (character == '\n') {
       if (!serialBuffer.isEmpty()) processSerial(serialBuffer);
       serialBuffer = "";
     } else if (serialBuffer.length() < kMaxCommandBytes) {
-      serialBuffer += ch;
+      serialBuffer += character;
     } else {
       serialBuffer = "";
       serialResponse(false, "Serial configuration message too long");
@@ -181,20 +303,125 @@ void pollSerial() {
   }
 }
 
-void jsonResponse(JsonDocument& json) {
-  String body; serializeJson(json, body);
-  server.sendHeader("Cache-Control", "no-store");
-  server.sendHeader("X-Content-Type-Options", "nosniff");
-  server.send(200, "application/json", body);
+bool hexNibble(const char c, uint8_t& value) {
+  if (c >= '0' && c <= '9') value = static_cast<uint8_t>(c - '0');
+  else if (c >= 'a' && c <= 'f') value = static_cast<uint8_t>(c - 'a' + 10);
+  else if (c >= 'A' && c <= 'F') value = static_cast<uint8_t>(c - 'A' + 10);
+  else return false;
+  return true;
 }
-bool authorized() {
-  if (server.authenticate(config.apiUser.c_str(), config.apiPassword.c_str())) return true;
-  server.requestAuthentication(BASIC_AUTH, "Sensor Node API");
+
+bool decodeSecret(uint8_t key[32]) {
+  if (!validSecret(config.secret)) return false;
+  for (size_t i = 0; i < 32; ++i) {
+    uint8_t high = 0;
+    uint8_t low = 0;
+    if (!hexNibble(config.secret[i * 2], high) ||
+        !hexNibble(config.secret[i * 2 + 1], low)) {
+      return false;
+    }
+    key[i] = static_cast<uint8_t>((high << 4) | low);
+  }
+  return true;
+}
+
+String toHex(const uint8_t* data, const size_t length) {
+  static const char digits[] = "0123456789abcdef";
+  String result;
+  result.reserve(length * 2);
+  for (size_t i = 0; i < length; ++i) {
+    result += digits[(data[i] >> 4) & 0x0F];
+    result += digits[data[i] & 0x0F];
+  }
+  return result;
+}
+
+bool hmacFor(const String& path, const String& nonce, String& output) {
+  uint8_t key[32] = {};
+  if (!decodeSecret(key)) return false;
+  const String message = String("GET\n") + path + "\n" + nodeId() + "\n" +
+                         nonce;
+  const mbedtls_md_info_t* info =
+      mbedtls_md_info_from_type(MBEDTLS_MD_SHA256);
+  if (info == nullptr) return false;
+  uint8_t digest[32] = {};
+  if (mbedtls_md_hmac(info, key, sizeof(key),
+                      reinterpret_cast<const unsigned char*>(message.c_str()),
+                      message.length(), digest) != 0) {
+    return false;
+  }
+  output = toHex(digest, sizeof(digest));
+  return true;
+}
+
+bool constantTimeEqual(const String& first, const String& second) {
+  if (first.length() != second.length()) return false;
+  uint8_t difference = 0;
+  for (size_t i = 0; i < first.length(); ++i) {
+    difference |= static_cast<uint8_t>(first[i] ^ second[i]);
+  }
+  return difference == 0;
+}
+
+bool validNonce(const String& nonce) {
+  if (nonce.length() != 32) return false;
+  for (size_t i = 0; i < nonce.length(); ++i) {
+    uint8_t ignored = 0;
+    if (!hexNibble(nonce[i], ignored)) return false;
+  }
+  return true;
+}
+
+bool nonceSeen(const String& nonce) {
+  for (const String& known : recentNonces) {
+    if (known == nonce) return true;
+  }
   return false;
 }
-bool plausible(float t, float h) {
-  return isfinite(t) && isfinite(h) && t >= -40 && t <= 80 && h >= 0 && h <= 100;
+
+void rememberNonce(const String& nonce) {
+  recentNonces[nonceCursor] = nonce;
+  nonceCursor = (nonceCursor + 1) % kRememberedNonces;
 }
+
+void sendJson(JsonDocument& json, const int status = 200) {
+  String body;
+  serializeJson(json, body);
+  server.sendHeader("Cache-Control", "no-store");
+  server.sendHeader("X-Content-Type-Options", "nosniff");
+  server.send(status, "application/json", body);
+}
+
+void sendAuthError(const char* message) {
+  JsonDocument json;
+  json["error"] = message;
+  sendJson(json, 401);
+}
+
+bool authorized() {
+  const String requestId = server.header("X-Node-Id");
+  const String nonce = server.header("X-Nonce");
+  const String signature = server.header("X-Signature");
+  if (requestId != nodeId() || !validNonce(nonce) || nonceSeen(nonce) ||
+      signature.length() != 64) {
+    sendAuthError("Invalid node authentication headers");
+    return false;
+  }
+  String expected;
+  if (!hmacFor(server.uri(), nonce, expected) ||
+      !constantTimeEqual(expected, signature)) {
+    sendAuthError("Signature verification failed");
+    return false;
+  }
+  rememberNonce(nonce);
+  return true;
+}
+
+bool plausible(const float temperature, const float humidity) {
+  return isfinite(temperature) && isfinite(humidity) && temperature >= -40 &&
+         temperature <= 80 && humidity >= 0 && humidity <= 100;
+}
+
 void attempt(DHT& dht, Sample& reading) {
   const float humidity = dht.readHumidity();
   const float temperature = dht.readTemperature();
@@ -202,102 +429,181 @@ void attempt(DHT& dht, Sample& reading) {
   reading.temperature = temperature;
   reading.humidity = humidity;
   reading.atMs = millis();
+  reading.valid = true;
   reading.fresh = true;
 }
-void readSensors() {
-  if (haveSample && millis() - lastSample < kSampleCacheMs) return;
+
+void startSampling() {
+  if (sampling.active) return;
+  sampling.active = true;
+  sampling.attempt = 0;
+  sampling.nextAttemptAt = millis();
   inside.fresh = false;
   outside.fresh = false;
-  for (uint8_t i = 0; i < kDhtAttempts; ++i) {
-    if (!inside.fresh) attempt(dhtInside, inside);
-    if (!outside.fresh) attempt(dhtOutside, outside);
-    if (inside.fresh && outside.fresh) break;
-    if (i + 1 < kDhtAttempts) delay(2200); // Adafruit DHT minimum read interval
-  }
-  lastSample = millis();
-  haveSample = true;
+}
+
+void finishSampling() {
+  sampling.active = false;
   ++sampleId;
-  Serial.printf("Sensor sample %lu: GPIO4=%s GPIO5=%s\n", (unsigned long)sampleId,
-                inside.fresh ? "OK" : "unavailable", outside.fresh ? "OK" : "unavailable");
+  nextSampleAt = millis() + uint32_t(config.sampleSeconds) * 1000UL;
+  Serial.printf("Sensor sample %lu: GPIO4=%s GPIO5=%s\n",
+                static_cast<unsigned long>(sampleId),
+                inside.fresh ? "OK" : "unavailable",
+                outside.fresh ? "OK" : "unavailable");
 }
-void addSensor(JsonObject obj, const Sample& sample) {
-  obj["valid"] = sample.fresh;
-  obj["fresh"] = sample.fresh;
-  if (sample.fresh) {
-    obj["temperature_c"] = sample.temperature;
-    obj["humidity_percent"] = sample.humidity;
-    obj["age_s"] = (millis() - sample.atMs) / 1000;
+
+void serviceSampling() {
+  const uint32_t now = millis();
+  if (!config.configured) return;
+  if (!sampling.active && (int32_t)(now - nextSampleAt) >= 0) startSampling();
+  if (!sampling.active || (int32_t)(now - sampling.nextAttemptAt) < 0) return;
+
+  ++sampling.attempt;
+  if (!inside.fresh) attempt(dhtInside, inside);
+  if (!outside.fresh) attempt(dhtOutside, outside);
+  if ((inside.fresh && outside.fresh) || sampling.attempt >= kDhtAttempts) {
+    finishSampling();
+  } else {
+    sampling.nextAttemptAt = now + kDhtRetryMs;
   }
 }
+
+void addSensor(JsonObject object, const Sample& sample) {
+  object["valid"] = sample.valid;
+  object["fresh"] = sample.fresh;
+  object["age_s"] = sample.valid ? (millis() - sample.atMs) / 1000UL : 0;
+  if (sample.valid) {
+    object["temperature_c"] = sample.temperature;
+    object["humidity_percent"] = sample.humidity;
+  }
+}
+
 void handleReadings() {
   if (!authorized()) return;
-  readSensors();
   JsonDocument json;
-  json["schema"] = 1;
+  json["schema"] = 2;
+  json["firmware"] = kFirmwareVersion;
+  json["node_id"] = nodeId();
   json["node"] = config.nodeName;
+  json["hostname"] = hostname() + ".local";
   json["sample_id"] = sampleId;
-  json["uptime_s"] = millis() / 1000;
+  json["sampling"] = sampling.active;
+  json["uptime_s"] = millis() / 1000UL;
   json["rssi_dbm"] = WiFi.RSSI();
   addSensor(json["inside"].to<JsonObject>(), inside);
   addSensor(json["outside"].to<JsonObject>(), outside);
-  jsonResponse(json);
+  sendJson(json);
 }
+
 void handleHealth() {
   if (!authorized()) return;
   JsonDocument json;
-  json["schema"] = 1;
+  json["schema"] = 2;
+  json["firmware"] = kFirmwareVersion;
+  json["node_id"] = nodeId();
   json["node"] = config.nodeName;
-  json["network_mode"] = "static";
+  json["hostname"] = hostname() + ".local";
+  json["network_mode"] = config.useStatic ? "static" : "dhcp";
   json["ip"] = WiFi.localIP().toString();
   json["gateway"] = WiFi.gatewayIP().toString();
-  json["uptime_s"] = millis() / 1000;
-  jsonResponse(json);
+  json["uptime_s"] = millis() / 1000UL;
+  json["rssi_dbm"] = WiFi.RSSI();
+  json["sample_id"] = sampleId;
+  sendJson(json);
 }
+
+void stopMdns() {
+  if (!mdnsStarted) return;
+  MDNS.end();
+  mdnsStarted = false;
+}
+
+void startNetworkServices() {
+  if (WiFi.status() != WL_CONNECTED) return;
+  WiFi.setSleep(true);
+  if (!serverStarted) {
+    const char* headers[] = {"X-Node-Id", "X-Nonce", "X-Signature"};
+    server.collectHeaders(headers, 3);
+    server.begin();
+    serverStarted = true;
+  }
+
+  if (!mdnsStarted && MDNS.begin(hostname().c_str())) {
+    const String id = nodeId();
+    MDNS.addService("http", "tcp", 80);
+    MDNS.addService("epaper-node", "tcp", 80);
+    MDNS.addServiceTxt("epaper-node", "tcp", "id", id.c_str());
+    MDNS.addServiceTxt("epaper-node", "tcp", "name",
+                       config.nodeName.c_str());
+    MDNS.addServiceTxt("epaper-node", "tcp", "version", kFirmwareVersion);
+    mdnsStarted = true;
+  }
+
+  static IPAddress announced;
+  if (announced != WiFi.localIP()) {
+    announced = WiFi.localIP();
+    Serial.printf("Sensor node ready: %s, %s.local, IP %s\n",
+                  config.nodeName.c_str(), hostname().c_str(),
+                  WiFi.localIP().toString().c_str());
+  }
+}
+
 void startWiFi() {
   if (!config.configured) {
-    Serial.println("Not configured. Connect USB and use the project website > Sensor Node Setup.");
+    Serial.println(
+        "Not configured. Connect USB and use the project website > Sensor Node Setup.");
     return;
   }
-  WiFi.setHostname("esp32-weather-node");
+  WiFi.setHostname(hostname().c_str());
   WiFi.mode(WIFI_STA);
-  if (!WiFi.config(config.ip, config.gateway, config.subnet, config.dns)) {
-    Serial.println("Static IPv4 configuration failed. Check USB provisioning.");
+  WiFi.setAutoReconnect(false);
+  if (config.useStatic &&
+      !WiFi.config(config.ip, config.gateway, config.subnet, config.dns)) {
+    Serial.println("Static IPv4 configuration failed");
     return;
   }
   WiFi.begin(config.ssid.c_str(), config.wifiPassword.c_str());
-  Serial.print("Joining Wi-Fi in STATIC mode, configured IP ");
-  Serial.println(config.ip);
+  Serial.printf("Joining Wi-Fi using %s; hostname %s.local\n",
+                config.useStatic ? "static IPv4" : "DHCP",
+                hostname().c_str());
 }
-} // namespace
+}  // namespace
 
 void setup() {
   Serial.begin(115200);
   Serial.setTimeout(100);
   delay(500);
-  Serial.println("ESP32-C3 weather sensor node v4.3 (USB provisioning, no AP)");
+  Serial.printf("ESP32-C3 weather sensor node v%s\n", kFirmwareVersion);
   loadConfig();
   dhtInside.begin();
   dhtOutside.begin();
-  delay(2500);
+  nextSampleAt = millis() + kStartupSampleDelayMs;
+
   server.on("/api/v1/readings", HTTP_GET, handleReadings);
   server.on("/api/v1/health", HTTP_GET, handleHealth);
-  server.onNotFound([]() { server.send(404, "text/plain", "Not found"); });
+  server.onNotFound([]() {
+    JsonDocument json;
+    json["error"] = "Not found";
+    sendJson(json, 404);
+  });
   startWiFi();
 }
+
 void loop() {
-  pollSerial(); // USB-only provisioning even if Wi-Fi cannot connect.
+  pollSerial();
+  serviceSampling();
+
+  if (restartAt != 0 && (int32_t)(millis() - restartAt) >= 0) {
+    ESP.restart();
+  }
+
   if (config.configured) {
     if (WiFi.status() == WL_CONNECTED) {
-      if (!serverStarted) {
-        WiFi.setSleep(true);
-        server.begin();
-        serverStarted = true;
-        Serial.printf("Sensor node ready: %s, IP %s (API read-only)\n",
-                      config.nodeName.c_str(), WiFi.localIP().toString().c_str());
-      }
-      server.handleClient();
+      startNetworkServices();
+      if (serverStarted) server.handleClient();
     } else if (millis() - lastWifiAttempt >= kReconnectMs) {
       lastWifiAttempt = millis();
+      stopMdns();
       WiFi.reconnect();
     }
   }

@@ -1,106 +1,248 @@
 // SPDX-License-Identifier: GPL-3.0-only
 #include "node_client.h"
+
 #include <ArduinoJson.h>
+#include <ESPmDNS.h>
 #include <HTTPClient.h>
 #include <WiFi.h>
+#include <mbedtls/md.h>
 #include <math.h>
 #include <time.h>
+
+#include "app_config.h"
 
 namespace NodeClient {
 Entry readings[kMaxReadings];
 uint8_t readingCount = 0;
 
 namespace {
+constexpr char kReadingsPath[] = "/api/v1/readings";
+
 String shortName(const String& node, const String& label) {
-  // All configured sensor rows must remain visible when readings are missing.
-  const String prefix = node.substring(0, 6);
-  const size_t remaining = 13 > prefix.length() + 1 ? 13 - prefix.length() - 1 : 1;
+  const String prefix = node.substring(0, 7);
+  const size_t remaining =
+      15 > prefix.length() + 1 ? 15 - prefix.length() - 1 : 1;
   return prefix + " " + label.substring(0, remaining);
 }
-// Append a configured sensor slot without assigning a braced initializer to
-// Entry. The ESP32 toolchain uses gnu++11, where that assignment is not valid
-// with Entry's default member initializer.
-void appendSensor(const String& label) {
+
+void appendSensor(const String& nodeName, const String& label,
+                  const String& state) {
   if (readingCount >= kMaxReadings) return;
-  Entry& slot = readings[readingCount];
-  slot.name = label;
+  Entry& slot = readings[readingCount++];
+  slot.name = shortName(nodeName, label);
+  slot.nodeName = nodeName;
+  slot.state = state;
   slot.reading = SensorData::invalidReading();
-  ++readingCount;
+  slot.rssiDbm = 0;
+  slot.ageSeconds = 0;
 }
 
-SensorReading parse(JsonVariantConst entry) {
-  SensorReading result = SensorData::invalidReading();
-  if (!(entry["valid"] | false) || !(entry["fresh"] | false)) return result;
-  const float t = entry["temperature_c"] | NAN;
-  const float h = entry["humidity_percent"] | NAN;
-  if (!isfinite(t) || !isfinite(h) || h < 0 || h > 100 || t < -40 || t > 80)
-    return result;
-  result.temperatureC = t;
-  result.humidityPercent = h;
-  result.updatedAtEpoch = time(nullptr);
-  result.valid = result.fresh = true;
+bool hexNibble(const char c, uint8_t& value) {
+  if (c >= '0' && c <= '9') value = static_cast<uint8_t>(c - '0');
+  else if (c >= 'a' && c <= 'f') value = static_cast<uint8_t>(c - 'a' + 10);
+  else if (c >= 'A' && c <= 'F') value = static_cast<uint8_t>(c - 'A' + 10);
+  else return false;
+  return true;
+}
+
+bool decodeSecret(const String& text, uint8_t key[32]) {
+  if (text.length() != 64) return false;
+  for (size_t i = 0; i < 32; ++i) {
+    uint8_t high = 0;
+    uint8_t low = 0;
+    if (!hexNibble(text[i * 2], high) || !hexNibble(text[i * 2 + 1], low)) {
+      return false;
+    }
+    key[i] = static_cast<uint8_t>((high << 4) | low);
+  }
+  return true;
+}
+
+String toHex(const uint8_t* data, const size_t length) {
+  static const char digits[] = "0123456789abcdef";
+  String result;
+  result.reserve(length * 2);
+  for (size_t i = 0; i < length; ++i) {
+    result += digits[(data[i] >> 4) & 0x0F];
+    result += digits[data[i] & 0x0F];
+  }
   return result;
 }
-bool fetch(const NodeConfig& node, SensorReading& first, SensorReading& second) {
-  if (node.password.isEmpty()) return false;
-  for (int attempt = 1; attempt <= 3; ++attempt) {
+
+String randomNonce() {
+  uint8_t bytes[16] = {};
+  for (size_t i = 0; i < sizeof(bytes); i += 4) {
+    const uint32_t value = esp_random();
+    memcpy(bytes + i, &value, sizeof(value));
+  }
+  return toHex(bytes, sizeof(bytes));
+}
+
+bool signRequest(const String& secret, const String& nodeId,
+                 const String& nonce, String& signature) {
+  uint8_t key[32] = {};
+  if (!decodeSecret(secret, key)) return false;
+  const String message = String("GET\n") + kReadingsPath + "\n" + nodeId +
+                         "\n" + nonce;
+  const mbedtls_md_info_t* info =
+      mbedtls_md_info_from_type(MBEDTLS_MD_SHA256);
+  if (info == nullptr) return false;
+  uint8_t digest[32] = {};
+  if (mbedtls_md_hmac(info, key, sizeof(key),
+                      reinterpret_cast<const unsigned char*>(message.c_str()),
+                      message.length(), digest) != 0) {
+    return false;
+  }
+  signature = toHex(digest, sizeof(digest));
+  return true;
+}
+
+bool resolveHost(const String& host, IPAddress& address) {
+  const IPAddress zero(0, 0, 0, 0);
+  if (address.fromString(host)) return true;
+  String lookup = host;
+  if (lookup.endsWith(".local")) {
+    lookup.remove(lookup.length() - 6);
+    address = MDNS.queryHost(lookup.c_str(), 2500);
+    if (address != zero) return true;
+  }
+  return WiFi.hostByName(host.c_str(), address) == 1 && address != zero;
+}
+
+SensorReading parseReading(JsonVariantConst entry, uint32_t& ageSeconds) {
+  SensorReading result = SensorData::invalidReading();
+  ageSeconds = entry["age_s"] | 0U;
+  if (!(entry["valid"] | false) || !(entry["fresh"] | false)) return result;
+  const float temperature = entry["temperature_c"] | NAN;
+  const float humidity = entry["humidity_percent"] | NAN;
+  if (!isfinite(temperature) || !isfinite(humidity) || humidity < 0 ||
+      humidity > 100 || temperature < -40 || temperature > 80 ||
+      ageSeconds > AppConfig::kNodeFreshMaxAgeSeconds) {
+    return result;
+  }
+  result.temperatureC = temperature;
+  result.humidityPercent = humidity;
+  const time_t now = time(nullptr);
+  result.updatedAtEpoch = now > 1000000000 ? now - ageSeconds : 0;
+  result.valid = true;
+  result.fresh = true;
+  return result;
+}
+
+struct FetchResult {
+  String state = "network-unreachable";
+  SensorReading inside = SensorData::invalidReading();
+  SensorReading outside = SensorData::invalidReading();
+  uint32_t insideAge = 0;
+  uint32_t outsideAge = 0;
+  int rssi = 0;
+};
+
+FetchResult fetch(const NodeConfig& node) {
+  FetchResult result;
+  if (node.id.isEmpty() || node.host.isEmpty() || node.secret.length() != 64) {
+    result.state = "pairing-required";
+    return result;
+  }
+
+  IPAddress address;
+  if (!resolveHost(node.host, address)) {
+    result.state = "name-not-resolved";
+    return result;
+  }
+
+  for (uint8_t attempt = 1; attempt <= AppConfig::kNodeHttpAttempts; ++attempt) {
+    const String nonce = randomNonce();
+    String signature;
+    if (!signRequest(node.secret, node.id, nonce, signature)) {
+      result.state = "invalid-secret";
+      return result;
+    }
+
     HTTPClient http;
-    const String url = "http://" + node.ip + "/api/v1/readings";
-    if (!http.begin(url)) break;
-    http.setConnectTimeout(3000);
-    http.setTimeout(16000); // Node may retry both DHT11 sensors four times.
+    const String url = String("http://") + address.toString() + kReadingsPath;
+    if (!http.begin(url)) {
+      result.state = "http-init-failed";
+      break;
+    }
+    http.setConnectTimeout(AppConfig::kNodeConnectTimeoutMs);
+    http.setTimeout(AppConfig::kNodeHttpTimeoutMs);
     http.useHTTP10(true);
-    http.setAuthorization(node.user.c_str(), node.password.c_str());
+    http.addHeader("X-Node-Id", node.id);
+    http.addHeader("X-Nonce", nonce);
+    http.addHeader("X-Signature", signature);
+
     const int status = http.GET();
-    bool success = false;
     if (status == HTTP_CODE_OK) {
       JsonDocument json;
-      if (!deserializeJson(json, http.getStream()) && (json["schema"] | 0) == 1) {
-        first = parse(json["inside"]);
-        second = parse(json["outside"]);
-        success = true;
+      const DeserializationError parsed = deserializeJson(json, http.getStream());
+      http.end();
+      if (parsed || (json["schema"] | 0) != 2 ||
+          String(json["node_id"] | "") != node.id) {
+        result.state = "invalid-response";
+      } else {
+        result.inside = parseReading(json["inside"], result.insideAge);
+        result.outside = parseReading(json["outside"], result.outsideAge);
+        result.rssi = json["rssi_dbm"] | 0;
+        if (result.inside.valid && result.outside.valid) {
+          result.state = "ok";
+        } else if (result.inside.valid || result.outside.valid) {
+          result.state = "partial";
+        } else {
+          result.state = "sensors-unavailable";
+        }
+        return result;
       }
+    } else {
+      if (status == HTTP_CODE_UNAUTHORIZED || status == HTTP_CODE_FORBIDDEN) {
+        result.state = "authentication-failed";
+        http.end();
+        return result;
+      }
+      result.state = status < 0 ? "network-unreachable"
+                                : String("http-") + status;
+      http.end();
     }
-    http.end();
-    if (success) return true; // DHT11 itself already has independent retries.
-    Serial.printf("Sensor node %s at %s: attempt %d/3 failed (HTTP %d)\n",
-                  node.name.c_str(), node.ip.c_str(), attempt, status);
-    if (status == HTTP_CODE_UNAUTHORIZED || status == HTTP_CODE_FORBIDDEN) break;
-    if (attempt < 3) delay(400);
+
+    Serial.printf("Sensor node %s (%s): attempt %u/%u failed: %s\n",
+                  node.name.c_str(), node.host.c_str(), attempt,
+                  AppConfig::kNodeHttpAttempts, result.state.c_str());
+    if (attempt < AppConfig::kNodeHttpAttempts) delay(250);
   }
-  return false;
+  return result;
 }
-}
+}  // namespace
 
 void refreshOffline() {
   readingCount = 0;
-  const StationSettings& cfg = SettingsStore::settings;
-  for (uint8_t i = 0; i < cfg.nodeCount; ++i) {
-    const NodeConfig& n = cfg.nodes[i];
-    if (!n.enabled || readingCount + 2 > kMaxReadings) continue;
-    appendSensor(shortName(n.name, n.insideLabel));
-    appendSensor(shortName(n.name, n.outsideLabel));
+  const StationSettings& config = SettingsStore::settings;
+  for (uint8_t i = 0; i < config.nodeCount; ++i) {
+    const NodeConfig& node = config.nodes[i];
+    if (!node.enabled || readingCount + 2 > kMaxReadings) continue;
+    appendSensor(node.name, node.insideLabel, "station-offline");
+    appendSensor(node.name, node.outsideLabel, "station-offline");
   }
 }
 
 void refresh() {
   readingCount = 0;
-  const StationSettings& settings = SettingsStore::settings;
-  for (uint8_t i = 0; i < settings.nodeCount; ++i) {
-    const NodeConfig& node = settings.nodes[i];
+  const StationSettings& config = SettingsStore::settings;
+  for (uint8_t i = 0; i < config.nodeCount; ++i) {
+    const NodeConfig& node = config.nodes[i];
     if (!node.enabled || readingCount + 2 > kMaxReadings) continue;
-    // Reserve both entries before attempting I/O. Never erase a configured
-    // sensor's label just because this refresh failed.
     const uint8_t start = readingCount;
-    appendSensor(shortName(node.name, node.insideLabel));
-    appendSensor(shortName(node.name, node.outsideLabel));
-    if (node.ip.isEmpty()) continue;
-    SensorReading inside = SensorData::invalidReading();
-    SensorReading outside = SensorData::invalidReading();
-    if (fetch(node, inside, outside)) {
-      readings[start].reading = inside;
-      readings[start + 1].reading = outside;
+    appendSensor(node.name, node.insideLabel, "waiting");
+    appendSensor(node.name, node.outsideLabel, "waiting");
+
+    const FetchResult fetched = fetch(node);
+    for (uint8_t offset = 0; offset < 2; ++offset) {
+      readings[start + offset].state = fetched.state;
+      readings[start + offset].rssiDbm = fetched.rssi;
     }
+    readings[start].reading = fetched.inside;
+    readings[start].ageSeconds = fetched.insideAge;
+    readings[start + 1].reading = fetched.outside;
+    readings[start + 1].ageSeconds = fetched.outsideAge;
   }
 }
-} // namespace NodeClient
+}  // namespace NodeClient

@@ -20,6 +20,7 @@ namespace {
 uint32_t nextWeather = 0;
 uint32_t nextSensors = 0;
 uint32_t nextPhoto = 0;
+uint32_t nextWifiAttempt = 0;
 
 constexpr uint32_t kHoldApMs = 2500;
 constexpr uint32_t kDebounceMs = 55;
@@ -39,18 +40,20 @@ Button buttons[] = {
     Button(ButtonPins::kInfo), Button(ButtonPins::kPrevious),
     Button(ButtonPins::kNext)};
 
-bool connectWifi() {
+bool connectWifi(const bool showFallbackScreen = false) {
   if (SettingsStore::settings.ssid.isEmpty()) {
     RuntimeState::lastError = "Home Wi-Fi is not configured";
+    Portal::enableFallback(showFallbackScreen);
     return false;
   }
 
   if (WiFi.status() == WL_CONNECTED) {
     RuntimeState::lastConnectedIp = WiFi.localIP().toString();
+    Portal::onStationConnected();
     return true;
   }
 
-  WiFi.setHostname("epaper-weather-station");
+  WiFi.setHostname(SettingsStore::hostname().c_str());
   WiFi.mode(Portal::active() ? WIFI_AP_STA : WIFI_STA);
   WiFi.setAutoReconnect(false);
   WiFi.begin(SettingsStore::settings.ssid.c_str(),
@@ -65,15 +68,22 @@ bool connectWifi() {
 
   if (WiFi.status() != WL_CONNECTED) {
     RuntimeState::lastError = "Home Wi-Fi connection failed";
-    Serial.println("Wi-Fi unavailable; cached weather remains visible");
+    RuntimeState::lastConnectedIp = "";
+    Portal::onStationDisconnected();
+    Portal::enableFallback(showFallbackScreen);
+    nextWifiAttempt = millis() + AppConfig::kWifiRetryIntervalMs;
+    Serial.println("Home Wi-Fi unavailable; fallback AP is available");
     return false;
   }
 
   WiFi.setSleep(true);
   RuntimeState::lastConnectedIp = WiFi.localIP().toString();
   RuntimeState::lastError = "";
+  nextWifiAttempt = millis() + AppConfig::kWifiRetryIntervalMs;
+  Portal::onStationConnected();
   Serial.printf("Weather station IP: %s (RSSI %d dBm)\n",
                 RuntimeState::lastConnectedIp.c_str(), WiFi.RSSI());
+  Serial.printf("Management: %s\n", Portal::managementUrl().c_str());
   return true;
 }
 
@@ -97,15 +107,10 @@ void syncTimeIfNeeded() {
   }
 }
 
-void closeWifi() {
-  if (Portal::active() || SettingsStore::settings.wifiAlwaysOn) return;
-  WiFi.disconnect(true, false);
-  WiFi.mode(WIFI_OFF);
-  Serial.println("Weather station Wi-Fi OFF until the next update");
-}
-
 void showInfo() {
-  DisplayUi::renderInfo(RuntimeState::lastConnectedIp, millis() / 60000UL,
+  DisplayUi::renderInfo(RuntimeState::lastConnectedIp,
+                        SettingsStore::hostname() + ".local",
+                        Portal::managementUrl(), millis() / 60000UL,
                         Portal::active());
 }
 
@@ -165,7 +170,7 @@ void refresh(const bool weatherDue, const bool sensorsDue) {
         sample.valid ? sample : SensorData::invalidReading();
   }
 
-  const bool online = connectWifi();
+  const bool online = connectWifi(false);
   if (online) {
     syncTimeIfNeeded();
     if (weatherDue) {
@@ -195,20 +200,18 @@ void refresh(const bool weatherDue, const bool sensorsDue) {
   }
 
   RuntimeState::lastRefreshCompletedMs = millis();
-  closeWifi();
   RuntimeState::isUpdating = false;
 
+  // Data refresh is independent of the visible screen. Gallery and info modes
+  // remain selected while their dashboard data is updated in the background.
   if (!RuntimeState::galleryMode && !RuntimeState::infoMode) showWeather();
 }
 
 void switchToWeather(const bool forceRefresh) {
   RuntimeState::galleryMode = false;
   RuntimeState::infoMode = false;
-  if (forceRefresh) {
-    refresh(true, true);
-  } else {
-    showWeather();
-  }
+  if (forceRefresh) refresh(true, true);
+  else showWeather();
 }
 
 void switchToGallery(const bool advance) {
@@ -224,13 +227,9 @@ void switchToGallery(const bool advance) {
 
 void toggleInfo() {
   RuntimeState::infoMode = !RuntimeState::infoMode;
-  if (RuntimeState::infoMode) {
-    showInfo();
-  } else if (RuntimeState::galleryMode) {
-    showGallery();
-  } else {
-    showWeather();
-  }
+  if (RuntimeState::infoMode) showInfo();
+  else if (RuntimeState::galleryMode) showGallery();
+  else showWeather();
 }
 
 void changeSelection(const int direction) {
@@ -254,19 +253,19 @@ void changeSelection(const int direction) {
 
 void onButtonPress(const int index) {
   switch (index) {
-    case 0:  // MENU: weather mode and an immediate refresh.
+    case 0:
       switchToWeather(true);
       break;
-    case 1:  // EXIT: gallery mode, then next image.
+    case 1:
       switchToGallery(true);
       break;
-    case 2:  // Short rotary click: information page.
+    case 2:
       toggleInfo();
       break;
-    case 3:  // Rotary DOWN / previous.
+    case 3:
       changeSelection(-1);
       break;
-    case 4:  // Rotary UP / next.
+    case 4:
       changeSelection(1);
       break;
     default:
@@ -303,6 +302,7 @@ void pollButtons() {
       button.holdFired = true;
       RuntimeState::infoMode = true;
       Portal::enableWindow();
+      if (!Portal::active()) showInfo();
     }
   }
 }
@@ -310,7 +310,9 @@ void pollButtons() {
 void processPortalAction() {
   switch (Portal::takeAction()) {
     case Portal::Action::kRefresh:
-      switchToWeather(true);
+      // A phone refresh updates data but does not force the e-paper out of
+      // gallery mode.
+      refresh(true, true);
       break;
     case Portal::Action::kShowWeather:
       switchToWeather(false);
@@ -369,37 +371,42 @@ void setup() {
   Portal::begin();
 
   if (Portal::needsSetup()) {
-    Portal::enableWindow();
+    Portal::enableFallback(true);
     return;
   }
 
   RuntimeState::galleryMode = SettingsStore::settings.bootGallery;
   delay(AppConfig::kDhtStartupDelayMs);
-  if (RuntimeState::galleryMode) {
-    showGallery();
-  } else {
-    refresh(true, true);
-  }
+  if (RuntimeState::galleryMode) showGallery();
+  else showWeather();
+
+  // Fetch initial data in every display mode. refresh() preserves gallery/info.
+  refresh(true, true);
 }
 
 void loop() {
-  const bool portalWasActive = Portal::active();
+  const bool apWasActive = Portal::active();
   Portal::loop();
   processPortalAction();
   pollButtons();
 
-  if (portalWasActive && !Portal::active()) showCurrentMode();
+  if (apWasActive && !Portal::active()) showCurrentMode();
 
   const uint32_t now = millis();
-  if (RuntimeState::galleryMode &&
-      (int32_t)(now - nextPhoto) >= 0 && !RuntimeState::isUpdating) {
+  if (!Portal::needsSetup() && WiFi.status() != WL_CONNECTED &&
+      !RuntimeState::isUpdating && (int32_t)(now - nextWifiAttempt) >= 0) {
+    connectWifi(false);
+  }
+
+  if (RuntimeState::galleryMode && (int32_t)(now - nextPhoto) >= 0 &&
+      !RuntimeState::isUpdating) {
     ++RuntimeState::imageIndex;
     showGallery();
   }
 
-  if (!Portal::active() && !Portal::needsSetup() &&
-      !RuntimeState::galleryMode && !RuntimeState::infoMode &&
-      !RuntimeState::isUpdating) {
+  // Weather and sensor schedules keep running in weather, gallery and info
+  // modes. Only the e-paper presentation remains unchanged in gallery/info.
+  if (!Portal::needsSetup() && !RuntimeState::isUpdating) {
     const bool dueWeather = (int32_t)(now - nextWeather) >= 0;
     const bool dueSensors = (int32_t)(now - nextSensors) >= 0;
     if (dueWeather || dueSensors) refresh(dueWeather, dueSensors);
