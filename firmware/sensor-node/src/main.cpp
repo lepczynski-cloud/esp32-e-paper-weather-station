@@ -14,7 +14,7 @@
 #include <math.h>
 
 namespace {
-constexpr char kFirmwareVersion[] = "4.6.0";
+constexpr char kFirmwareVersion[] = "4.7.0";
 constexpr char kSerialProtocol[] = "epaper-weather-node-usb-v1";
 constexpr int kInsidePin = 4;
 constexpr int kOutsidePin = 5;
@@ -203,6 +203,7 @@ void addStatusFields(JsonDocument& response) {
   response["hostname"] = hostname() + ".local";
   response["configured"] = config.configured;
   response["networkMode"] = config.useStatic ? "static" : "dhcp";
+  response["ssid"] = config.configured ? config.ssid : "";
   response["wifiConnected"] = WiFi.status() == WL_CONNECTED;
   response["ip"] = WiFi.status() == WL_CONNECTED
                        ? WiFi.localIP().toString()

@@ -9,9 +9,27 @@ picture gallery.
 **Project website and USB installers:** https://weather-station.lepczynski.it/  
 **Repository:** https://github.com/lepczynski-cloud/esp32-e-paper-weather-station
 
-Current source version: **4.6.0**
+Current source version: **4.7.0**
 
-## What version 4.6 changes
+## What version 4.7 changes
+
+- The LAN dashboard now uses real inline weather icons instead of the words
+  `SUN`, `CLOUD`, `RAIN`, and similar labels. The physical e-paper already used
+  geometric weather icons; this release brings the browser view in line with it.
+- Dashboard typography is larger and responsive. On phones the weather, sensor
+  and forecast sections stack vertically rather than shrinking the 792 x 272
+  layout until the numbers become unreadable.
+- Temperature and humidity are rendered as separate values with a visible gap
+  and divider, so browser whitespace collapsing can no longer join them.
+- USB provisioning and both READMEs now state the key network requirement:
+  station, node and management phone/computer must use the same local 2.4 GHz
+  LAN for discovery and access, with client/AP isolation disabled. USB flashing
+  itself remains local and does not require network access.
+- USB node status now reports the configured SSID, allowing the provisioner to
+  show which LAN the node attempted to join and a specific warning when it has
+  not connected.
+
+## What version 4.6 changed
 
 - The browser configurator no longer changes DTR or RTS after opening an
   ESP32-C3 serial port. On native USB Serial/JTAG those signals can control
@@ -222,6 +240,12 @@ the online service, not from a physical barometer.
 The same firmware is used for a greenhouse, garage, garden or other location.
 A node never opens its own setup hotspot. It is configured over physical USB
 from the public project website.
+
+**Network requirement:** the main station and every node must join the same
+local 2.4 GHz Wi-Fi or IoT network. Client/AP isolation must be disabled. The
+computer can flash and configure a node over USB from any network, but the
+station cannot discover or read it until both devices share the same LAN. A
+phone or computer opening the local dashboard must also be on that LAN.
 
 Recommended workflow:
 

@@ -16,6 +16,12 @@ let pairingDraft = null;
 
 const sleep = milliseconds => new Promise(resolve => setTimeout(resolve, milliseconds));
 
+function escapeHtml(value) {
+  return String(value || '').replace(/[&<>"']/g, character => ({
+    '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;'
+  })[character]);
+}
+
 function randomSecret() {
   const bytes = new Uint8Array(32);
   crypto.getRandomValues(bytes);
@@ -126,7 +132,7 @@ function profileFrom(config, response) {
     schema: 2,
     type: 'epaper-weather-node',
     createdAt: new Date().toISOString(),
-    firmware: response.firmware || '4.6.0',
+    firmware: response.firmware || '4.7.0',
     id: response.nodeId,
     name: config.nodeName,
     host: response.hostname,
@@ -364,7 +370,7 @@ async function configureNode() {
   rememberProfile(profileFrom(pairingDraft, response));
   let autoDownload = true;
   try { downloadProfile(lastProfile); } catch { autoDownload = false; }
-  output.innerHTML = `<strong>Configuration saved and acknowledged by the node.</strong> Node ID ${response.nodeId}, host ${response.hostname}. ${autoDownload ? 'The pairing profile download was started.' : 'Use the manual download button below.'} The manual download button remains available in this tab. The ESP32-C3 is restarting and will join Wi-Fi using ${(response.networkMode || 'dhcp').toUpperCase()}.`;
+  output.innerHTML = `<strong>Configuration saved and acknowledged by the node.</strong> Node ID ${response.nodeId}, host ${response.hostname}. ${autoDownload ? 'The pairing profile download was started.' : 'Use the manual download button below.'} The manual download button remains available in this tab. The ESP32-C3 is restarting and will join <strong>${escapeHtml(config.ssid)}</strong> using ${(response.networkMode || 'dhcp').toUpperCase()}. The weather station must use the same local Wi-Fi/IoT network, and client isolation must be disabled.`;
   verifyButton.disabled = false;
 }
 
@@ -379,7 +385,10 @@ async function verifyNode() {
   }
   const sensor = `${response.insideFresh ? 'sensor 1 OK' : 'sensor 1 waiting/unavailable'}, ${response.outsideFresh ? 'sensor 2 OK' : 'sensor 2 waiting/unavailable'}`;
   const profileHint = lastProfile ? ' The pairing profile can be downloaded with the manual button.' : '';
-  output.innerHTML = `<strong>Node verified.</strong> Configured: ${response.configured ? 'yes' : 'no'}, Wi-Fi: ${response.wifiConnected ? 'connected' : 'not connected'}, IP: ${response.ip || 'not assigned yet'}, host: ${response.hostname || 'not available'}, ${sensor}.${profileHint}`;
+  const networkHint = response.wifiConnected
+    ? ` Joined <strong>${escapeHtml(response.ssid || 'the configured Wi-Fi')}</strong>. Connect the weather station to this same LAN; client isolation must be disabled.`
+    : ` The node has not joined <strong>${escapeHtml(response.ssid || 'the configured Wi-Fi')}</strong>. Check the SSID, password, 2.4 GHz coverage and router isolation settings.`;
+  output.innerHTML = `<strong>Node verified.</strong> Configured: ${response.configured ? 'yes' : 'no'}, Wi-Fi: ${response.wifiConnected ? 'connected' : 'not connected'}, IP: ${response.ip || 'not assigned yet'}, host: ${response.hostname || 'not available'}, ${sensor}.${networkHint}${profileHint}`;
 }
 
 if (!restoreDraft()) form.elements.secret.value = randomSecret();

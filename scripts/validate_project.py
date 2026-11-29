@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Offline project and generated-asset checks for release 4.6."""
+"""Offline project and generated-asset checks for release 4.7."""
 from __future__ import annotations
 
 import json
@@ -8,7 +8,7 @@ import struct
 import sys
 
 ROOT = pathlib.Path(__file__).resolve().parents[1]
-VERSION = "4.6.0"
+VERSION = "4.7.0"
 
 
 def require(text: str, fragment: str, message: str) -> None:
@@ -118,6 +118,10 @@ def check() -> None:
     require(portal_html, "Use physical unlock", "Password recovery control is missing")
     require(portal_html, "weatherAdminPhysical", "Temporary browser token storage is missing")
     require(portal_html, "default WEB PASS", "Default-password warning is missing")
+    require(portal_html, "weatherIconSvg", "Graphical web weather icons are missing")
+    require(portal_html, "reading-humidity", "Temperature/humidity separation is missing")
+    require(portal_html, "Network requirement:", "Station node-LAN requirement is missing")
+    assert "return ({clear: 'SUN'" not in portal_html
 
     public_setup = (ROOT / "web/node-setup.js").read_text()
     require(public_setup, "downloadProfile", "Pairing profile download is missing")
@@ -137,9 +141,12 @@ def check() -> None:
     require(public_setup, "command: 'status'", "USB node verification is missing")
     require(public_setup, "useStatic", "DHCP/static selector support is missing")
     require(public_setup, "randomSecret", "Per-node secret generation is missing")
+    require(public_setup, "same local Wi-Fi/IoT network", "USB same-LAN guidance is missing")
+    require(public_setup, "response.ssid", "USB status must report the configured SSID")
     public_html = (ROOT / "web/index.html").read_text()
     require(public_html, 'id="downloadNodeProfile"', "Manual profile download button is missing")
     require(public_html, 'class="network-stems" aria-hidden="true"', "Corrected architecture connector is missing")
+    require(public_html, "Required network setup:", "Prominent same-LAN setup guidance is missing")
     public_css = (ROOT / "web/style.css").read_text()
     require(public_css, ".network-stems:before", "Architecture centre stem is missing")
     assert "border-left:2px solid #67958a;border-right:2px solid #67958a" not in public_css

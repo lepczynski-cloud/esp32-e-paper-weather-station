@@ -1,6 +1,6 @@
 # ESP32-C3 Super Mini dual-DHT11 node
 
-Firmware version **4.6.0** turns an ESP32-C3 Super Mini into a read-only Wi-Fi
+Firmware version **4.7.0** turns an ESP32-C3 Super Mini into a read-only Wi-Fi
 sensor node with two independent DHT11 inputs. Flash the same firmware to every
 node, then give each device its own name and sensor labels through physical USB.
 The node never creates a setup access point.
@@ -29,6 +29,12 @@ native USB CDC and UART0, covering common Super Mini variants and boards with a
 USB-to-UART bridge.
 
 ## USB configuration
+
+The node and weather station must ultimately use the same local 2.4 GHz Wi-Fi
+or IoT LAN, with client/AP isolation disabled. The computer can flash and write
+settings over USB from any network, but it should join the configured LAN when
+testing `.local` discovery or opening the station dashboard.
+
 
 Open `https://weather-station.lepczynski.it/#node-setup` in desktop Chrome or
 Edge. The one-page tool can flash, configure and verify the node.

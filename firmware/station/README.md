@@ -1,6 +1,6 @@
 # ESP32-S3 CrowPanel 5.79-inch e-paper station
 
-Firmware version **4.6.0** targets the Elecrow CrowPanel ESP32-S3 5.79-inch
+Firmware version **4.7.0** targets the Elecrow CrowPanel ESP32-S3 5.79-inch
 black-and-white 792 x 272 e-paper board. It combines Open-Meteo data, a local
 DHT11 on GPIO8, paired ESP32-C3 sensor nodes, an offline gallery and a
 mobile-friendly management dashboard.
@@ -70,6 +70,11 @@ with `admin`.
 | Rotary previous / next | 6 / 4 | Picture or sensor-page navigation |
 
 ## Remote nodes
+
+The station and every node must join the same local 2.4 GHz Wi-Fi or IoT LAN.
+Client/AP isolation must be disabled. A typical isolated guest network prevents
+node discovery and sensor reads even when every device has Internet access.
+
 
 Import the `.node.json` profile downloaded by the website USB configurator.
 The profile provides the node ID, `.local` hostname, labels and HMAC secret.
