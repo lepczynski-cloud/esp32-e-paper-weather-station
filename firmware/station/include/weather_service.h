@@ -21,6 +21,8 @@ struct WeatherSnapshot {
   ForecastPoint forecast[AppConfig::kForecastPoints];
 };
 namespace WeatherService {
+using ServiceCallback = void (*)();
+void setServiceCallback(ServiceCallback callback);
 void reset(WeatherSnapshot& snapshot);
 bool fetch(WeatherSnapshot& snapshot, String& error);
 }

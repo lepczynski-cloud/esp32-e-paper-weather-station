@@ -33,9 +33,8 @@ fi
 "$PYTHON_BIN" scripts/validate_project.py --gallery-ready
 
 "$PIO" run -d firmware/station -e crowpanel_579
-"$PIO" run -d firmware/station -e crowpanel_579 -t buildfs
 "$PIO" run -d firmware/sensor-node -e esp32c3_supermini
 "$PYTHON_BIN" scripts/pack_firmware.py --python "$PYTHON_BIN"
 "$PYTHON_BIN" scripts/validate_project.py --bundled
 
-echo 'Cloudflare Pages output: dist/ (2 firmware projects, 4 installers, 10 photo previews)'
+echo 'Cloudflare Pages output: dist/ (2 firmware projects, 2 installers, 10 photo previews)'

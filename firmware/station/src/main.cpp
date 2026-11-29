@@ -44,6 +44,13 @@ bool comboTouched = false;
 bool comboUnlocked = false;
 uint32_t comboStartedAt = 0;
 
+void pollButtons();
+
+void serviceUiDuringBlockingWork() {
+  Portal::loop();
+  pollButtons();
+}
+
 bool connectWifi(const bool showFallbackScreen = false) {
   if (SettingsStore::settings.ssid.isEmpty()) {
     RuntimeState::lastError = "Home Wi-Fi is not configured";
@@ -66,7 +73,7 @@ bool connectWifi(const bool showFallbackScreen = false) {
   const uint32_t startedAt = millis();
   while (WiFi.status() != WL_CONNECTED &&
          millis() - startedAt < AppConfig::kWifiConnectTimeoutMs) {
-    Portal::loop();
+    serviceUiDuringBlockingWork();
     delay(100);
   }
 
@@ -102,7 +109,7 @@ void syncTimeIfNeeded() {
   const uint32_t startedAt = millis();
   while (!getLocalTime(&current, 250) &&
          millis() - startedAt < AppConfig::kTimeSyncTimeoutMs) {
-    Portal::loop();
+    serviceUiDuringBlockingWork();
     delay(50);
   }
   if (time(nullptr) > 1000000000) {
@@ -317,10 +324,9 @@ void pollButtons() {
       buttons[0].holdFired = true;
       buttons[1].holdFired = true;
       RuntimeState::infoMode = true;
-      Portal::enableWindow();
+      Portal::confirmPhysicalUnlock();
       if (!Portal::active()) showInfo();
-      Serial.println(
-          "Physical administration unlocked: MENU + EXIT held for 3 seconds");
+      Serial.println("MENU + EXIT physical confirmation detected");
     }
   } else if (comboTouched && buttons[0].stableHigh &&
              buttons[1].stableHigh) {
@@ -392,6 +398,9 @@ void setup() {
 
   NodeClient::refreshOffline();
   Portal::begin();
+  LocalSensor::setServiceCallback(serviceUiDuringBlockingWork);
+  NodeClient::setServiceCallback(serviceUiDuringBlockingWork);
+  WeatherService::setServiceCallback(serviceUiDuringBlockingWork);
 
   if (Portal::needsSetup()) {
     Portal::enableFallback(true);
@@ -403,8 +412,12 @@ void setup() {
   if (RuntimeState::galleryMode) showGallery();
   else showWeather();
 
-  // Fetch initial data in every display mode. refresh() preserves gallery/info.
-  refresh(true, true);
+  // Do not block setup with network and legacy-node requests. The main loop
+  // becomes responsive first, then performs the initial updates shortly after.
+  const uint32_t now = millis();
+  nextWifiAttempt = now;
+  nextWeather = now + 1500UL;
+  nextSensors = now + 3000UL;
 }
 
 void loop() {

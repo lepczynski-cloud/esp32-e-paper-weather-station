@@ -1,107 +1,70 @@
 # Security notes
 
-This project keeps public source code and local secrets separate. The static
-website, browser installers and manifests do not contain SSIDs, passwords,
-device secrets or deployment tokens.
+## Local-network model
 
-## Main station
+The station and sensor nodes are designed for a trusted WPA2/WPA3 home or IoT
+LAN. Do not expose port 80 through router port forwarding, public DNS,
+Cloudflare Tunnel or a public reverse proxy.
 
-A fresh station uses two distinct initial credentials:
+The read-only dashboard is available to LAN clients. Display controls, gallery
+writes and configuration require either:
 
-- a per-device eight-digit WPA2 fallback-AP PIN,
-- the documented initial web administrator password `admin`.
+- a custom administrator password, or
+- a temporary token created by a fresh physical confirmation.
 
-The fallback PIN is shown on the e-paper display and is used only to join the
-temporary setup hotspot. The initial web password is intentionally easy for a
-first local setup, but the portal requires it to be replaced before normal
-settings are saved. Once the station has been configured, the unchanged
-default password cannot authorize sensitive writes unless a physical
-administration window is open.
+## Physical unlock
 
-The fallback AP is used for first setup and recovery after a failed home Wi-Fi
-connection. After the station joins home Wi-Fi, the AP closes while the
-management server remains available on the trusted LAN by IP and `.local`
-hostname.
+Physical unlock is challenge based. The browser first requests a one-minute
+challenge, then waits. The station confirms it only after MENU and EXIT are held
+together for three seconds. Clicking the web button alone does not grant
+access.
 
-Holding MENU and EXIT together for three seconds opens a ten-minute physical
-administration window. During that window the local page can request a random,
-in-memory browser token. The token permits changing a forgotten administrator
-password without disclosing the old password. It is not stored in NVS and is
-cleared when the window closes or the station restarts.
+A confirmed token exists only in RAM, is scoped to the current browser tab and
+expires after ten minutes or restart. It can be used to replace a forgotten
+administrator password without entering the old one. A custom password is
+optional.
 
-A firmware-only update preserves credentials already in NVS. It does not reset
-an older administrator password to `admin`.
+## Installation and preserved data
 
-The read-only Dashboard is intentionally available to local LAN clients without
-administrator credentials. Gallery writes and display controls require HTTP
-Basic Authentication or the temporary physical token, a custom write header
-and same-origin validation. Network and node configuration changes additionally
-require the physical ten-minute settings window.
+The browser installer provides one **Erase device** checkbox.
 
-HTTP Basic Authentication is not transport encryption. Keep the station on a
-trusted WPA2/WPA3 home or IoT network and do not expose port 80 through router
-port forwarding, a public DNS record, Cloudflare Tunnel or a public reverse
-proxy.
+- Unchecked: bootloader, partition table and firmware are updated while NVS
+  settings and custom LittleFS images are preserved.
+- Checked: the complete flash is erased before installation.
 
-The default firmware does not bundle a shared HTTPS private key. A self-signed
-certificate from a public repository would not establish trusted device
-identity and would trigger browser warnings. Advanced users who require HTTPS
-should use their own local certificate authority or a trusted LAN reverse proxy
-with access restricted to the device network.
+Settings use a versioned JSON document in NVS. A previous valid copy is kept as
+a backup, and invalid legacy node entries are disabled instead of preventing
+station startup.
 
-The management HTML and default gallery are embedded in the application. A
-missing LittleFS image cannot replace the portal with an unauthenticated error
-page. LittleFS stores only user-added pictures and can be formatted during
-filesystem recovery.
+## Fallback hotspot
 
-## ESP32-C3 nodes
+The fallback AP is enabled only for first setup, failed home Wi-Fi or recovery.
+It uses a per-device eight-digit WPA2 PIN shown on the e-paper display. After a
+successful LAN connection the AP closes while the dashboard remains available
+by IP and `.local` hostname.
 
-A sensor node never starts a setup AP. Configuration is accepted only over the
-physical USB serial connection. DHCP with a unique `.local` hostname is the
-default; optional static IPv4 can be selected in the advanced setup fields.
+## Sensor nodes
 
-The USB protocol uses explicit `hello`, `ready`, `configure` and `status`
-replies. The website retries commands while the native USB interface is
-starting and enables a manual pairing-profile download after a confirmed save
-or verification. A short SHA-256 secret fingerprint must match before a lost
-profile can be reconstructed. The pending pairing draft and last confirmed
-profile are retained only in browser session storage.
+Each ESP32-C3 receives a unique 256-bit secret over the physical USB connection.
+Station requests use HMAC-SHA256 with the node ID, path and nonce. The secret is
+not sent over Wi-Fi. Protect the `.node.json` pairing profile because it
+contains that secret, although it never contains the Wi-Fi password.
 
-Every node receives a separate random 256-bit secret. The station signs
-read-only requests with HMAC-SHA256 using the node ID, path and a one-time
-nonce. The secret itself is never sent over Wi-Fi. Replayed recent nonces are
-rejected. There is no remote route for changing Wi-Fi, IP settings or secrets.
+Nodes do not expose a setup AP or remote configuration endpoint. Keep station
+and nodes on the same reachable LAN and disable client/AP isolation.
 
-Pair nodes by importing the `.node.json` profile produced by the USB setup
-page. Protect that profile because it contains the node secret. It does not
-contain the home Wi-Fi password. Delete unused copies after pairing or store
-them with other device credentials.
+## HTTP and HTTPS
 
-Use a network that permits the station and nodes to communicate. Many guest
-networks enable client isolation and will block this design. Never forward a
-node HTTP port to the Internet.
+The embedded panel uses HTTP inside the trusted LAN. HTTP Basic Authentication
+is not encryption. A shared private TLS key is deliberately not included in the
+public repository. Advanced deployments can place the device behind a trusted
+local reverse proxy or use a private local certificate authority.
 
-## Stored data and physical access
+## User images
 
-Station settings, Wi-Fi credentials and node secrets are stored in ESP32 NVS.
-User images are stored in LittleFS. A factory erase removes them. Physical
-access to flash can permit data recovery unless ESP32 secure boot and flash
-encryption are separately configured.
+JPG/JPEG, PNG and WebP files are decoded and converted locally in the browser.
+Only the fixed 792 x 272 one-bit frame is uploaded. User images are stored in
+LittleFS; selecting **Erase device** removes them.
 
-## Browser image conversion
-
-Custom JPG/JPEG, PNG and WebP images are decoded and converted locally in the
-browser. Only the fixed one-bit 792 x 272 EPD representation is uploaded to the
-station. The default 25 MB limit reduces memory-exhaustion risk on phones, but
-users should still avoid unusually large or untrusted image files.
-
-## Build-time images
-
-The gallery build downloads credited source photographs from third parties.
-Sources and terms are recorded in `PHOTO_CREDITS.md`. The photographs are not
-CC0 unless their individual source says otherwise and retain their upstream
-conditions.
-
-Report vulnerabilities through GitHub Security Advisories after repository
-publication. Never include real passwords, pairing profiles, private network
-topology or serial logs containing credentials in public issues.
+Report vulnerabilities through GitHub Security Advisories. Do not publish real
+passwords, pairing profiles, private network details or sensitive serial logs.

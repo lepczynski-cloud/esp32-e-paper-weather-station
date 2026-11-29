@@ -1,9 +1,10 @@
 #!/usr/bin/env python3
-"""Create 1-bit 792x272 gallery assets from externally credited, free-use photos.
+"""Create 1-bit 792x272 gallery assets from reviewed free-use photos.
 
-Inputs are selected free Unsplash photographs, not committed to Git. They are
-converted at build time to tightly cropped, high-contrast, 1-bit dithered
-EPD1 frames and matching preview files. Never silently replace missing images.
+The machine-readable inventory may contain Unsplash-licensed or public-domain
+images. Source files are not committed to Git. They are converted at build time
+to tightly cropped, high-contrast, 1-bit dithered EPD1 frames and matching
+preview files. Missing sources stop the build instead of being substituted.
 """
 from __future__ import annotations
 import argparse
@@ -27,7 +28,9 @@ EXPECTED_BYTES = WIDTH * HEIGHT // 8
 
 
 def fetch(url: str) -> bytes:
-    url = url + '?w=1700&h=720&fit=crop&auto=format&fm=jpg&q=88'
+    if 'images.unsplash.com' in url:
+        separator = '&' if '?' in url else '?'
+        url = url + separator + 'w=1700&h=720&fit=crop&auto=format&fm=jpg&q=88'
     last_error = None
     for attempt in range(4):
         try:
@@ -97,6 +100,7 @@ def main():
         time.sleep(.35)
     (WEB.parent.parent / 'gallery.json').write_text(json.dumps([
         {'name': item['name'], 'title': item['title'], 'author': item['author'], 'page': item['page'],
+         'license': item.get('license', 'Source license'),
          'preview': 'assets/gallery/' + item['name'] + '.webp'} for item in sources], indent=2) + '\n')
     print('Gallery ready: 10 photographs, each 792x272 monochrome')
 

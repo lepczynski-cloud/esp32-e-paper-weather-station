@@ -5,7 +5,10 @@
 
 namespace LocalSensor {
 
+using ServiceCallback = void (*)();
+
 void begin();
+void setServiceCallback(ServiceCallback callback);
 SensorReading readWithRetries();
 
 }  // namespace LocalSensor

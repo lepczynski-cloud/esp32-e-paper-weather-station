@@ -14,7 +14,11 @@ namespace {
 std::vector<String> files;
 bool filesystemReady = false;
 bool embeddedFallback = false;
-constexpr char kDefaultsMarker[] = "/gallery/.defaults-v2";
+constexpr char kDefaultsMarker[] = "/gallery/.defaults-v3";
+constexpr const char* kLegacyDefaultFiles[] = {
+    "/gallery/cyber-hacker.epd",
+    "/gallery/system-failure-lab.epd",
+};
 const uint8_t kHeader[8] = {'E', 'P', 'D', '1', 0x18, 0x03, 0x10, 0x01};
 
 void scan() {
@@ -44,11 +48,12 @@ void scan() {
             });
 }
 
-bool writeEmbeddedImage(const size_t index) {
+bool writeEmbeddedImage(const size_t index, const bool overwrite) {
   if (!filesystemReady || index >= EmbeddedGallery::kCount) return false;
   const EmbeddedGallery::Image& image = EmbeddedGallery::kImages[index];
   const String path = String("/gallery/") + image.name + ".epd";
-  if (LittleFS.exists(path.c_str())) return true;
+  if (LittleFS.exists(path.c_str()) && !overwrite) return true;
+  if (overwrite && LittleFS.exists(path.c_str())) LittleFS.remove(path.c_str());
 
   File output = LittleFS.open(path.c_str(), "w");
   if (!output) return false;
@@ -70,17 +75,25 @@ bool writeEmbeddedImage(const size_t index) {
 
 bool seedEmbeddedDefaults(const bool force) {
   if (!filesystemReady) return false;
-  if (!force && LittleFS.exists(kDefaultsMarker)) return true;
+  const bool needsMigration = !LittleFS.exists(kDefaultsMarker);
+  if (!force && !needsMigration) return true;
+
+  // Retire only former built-in filenames. User-created images keep their
+  // names and remain untouched during a normal firmware update.
+  for (const char* path : kLegacyDefaultFiles) {
+    if (LittleFS.exists(path)) LittleFS.remove(path);
+  }
 
   bool complete = true;
   for (size_t i = 0; i < EmbeddedGallery::kCount; ++i) {
-    if (!writeEmbeddedImage(i)) complete = false;
+    if (!writeEmbeddedImage(i, true)) complete = false;
   }
 
   if (complete) {
+    LittleFS.remove("/gallery/.defaults-v2");
     File marker = LittleFS.open(kDefaultsMarker, "w");
     if (marker) {
-      marker.print("v2\n");
+      marker.print("v3\n");
       marker.close();
     } else {
       complete = false;

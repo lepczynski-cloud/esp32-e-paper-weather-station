@@ -35,6 +35,11 @@ File uploading;
 bool uploadValid = false;
 String temporaryName;
 String physicalToken;
+String physicalChallenge;
+bool physicalChallengeArmed = false;
+bool physicalChallengeConfirmed = false;
+uint32_t physicalChallengeAt = 0;
+constexpr uint32_t kPhysicalChallengeMs = 60000UL;
 
 void touchWindow() { openedAt = millis(); }
 
@@ -48,6 +53,18 @@ String randomHexToken() {
     token += digits[value & 0x0F];
   }
   return token;
+}
+
+void clearPhysicalChallenge() {
+  physicalChallenge = "";
+  physicalChallengeArmed = false;
+  physicalChallengeConfirmed = false;
+  physicalChallengeAt = 0;
+}
+
+bool physicalChallengeExpired() {
+  return physicalChallengeArmed &&
+         millis() - physicalChallengeAt >= kPhysicalChallengeMs;
 }
 
 void openAdminWindow(const bool manual) {
@@ -127,9 +144,10 @@ bool authorized() {
 bool guardedWrite(const bool requirePhysicalWindow = false) {
   if (!authorized()) return false;
   if (!validWriteRequest()) return false;
-  if (requirePhysicalWindow && !needsSetup() && !adminWindowOpen) {
+  if (requirePhysicalWindow && !needsSetup() && !adminWindowOpen &&
+      !passwordAuthorized()) {
     server.send(423, "application/json",
-                "{\"error\":\"Hold MENU and EXIT together for 3 seconds, then save again within 10 minutes\"}");
+                "{\"error\":\"Use physical unlock, or sign in with a custom WEB PASS, before saving\"}");
     return false;
   }
   return true;
@@ -262,13 +280,52 @@ void handleStatus() {
   sendJson(document);
 }
 
+void handleAdminArm() {
+  if (!validWriteRequest()) return;
+  physicalChallenge = randomHexToken();
+  physicalChallengeArmed = true;
+  physicalChallengeConfirmed = false;
+  physicalChallengeAt = millis();
+
+  JsonDocument document;
+  document["challenge"] = physicalChallenge;
+  document["expiresInSeconds"] = kPhysicalChallengeMs / 1000UL;
+  document["instruction"] =
+      "Hold MENU and EXIT together for 3 seconds on the station";
+  sendJson(document);
+}
+
 void handleAdminSession() {
   if (!validWriteRequest()) return;
-  if (!adminWindowOpen && !needsSetup()) {
-    sendError(423,
-              "Hold MENU and EXIT together for 3 seconds, then try again within 10 minutes");
+  if (!server.hasArg("plain") || server.arg("plain").length() > 512) {
+    sendError(400, "Missing physical-unlock challenge");
     return;
   }
+  JsonDocument request;
+  if (deserializeJson(request, server.arg("plain"))) {
+    sendError(400, "Invalid physical-unlock request");
+    return;
+  }
+  const String suppliedChallenge = request["challenge"] | "";
+  if (!physicalChallengeArmed || suppliedChallenge.isEmpty() ||
+      suppliedChallenge != physicalChallenge) {
+    sendError(409, "Start a new physical unlock request in this browser");
+    return;
+  }
+  if (physicalChallengeExpired()) {
+    clearPhysicalChallenge();
+    sendError(408, "Physical unlock request expired. Start again");
+    return;
+  }
+  if (!physicalChallengeConfirmed || !adminWindowOpen) {
+    JsonDocument document;
+    document["waiting"] = true;
+    document["error"] =
+        "Waiting for MENU and EXIT to be held together for 3 seconds";
+    sendJson(document, 423);
+    return;
+  }
+
   if (physicalToken.isEmpty()) physicalToken = randomHexToken();
   const uint32_t elapsed = millis() - openedAt;
   const uint32_t remaining =
@@ -277,9 +334,9 @@ void handleAdminSession() {
           : 0;
   JsonDocument document;
   document["token"] = physicalToken;
-  document["expiresInSeconds"] = needsSetup() ? 0 : remaining / 1000UL;
-  document["passwordChangeRequired"] =
-      SettingsStore::adminPasswordIsDefault();
+  document["expiresInSeconds"] = remaining / 1000UL;
+  document["passwordOptional"] = true;
+  clearPhysicalChallenge();
   sendJson(document);
 }
 
@@ -505,6 +562,7 @@ void routes() {
     server.send_P(200, PSTR("text/html; charset=utf-8"), EmbeddedPortal::kHtml);
   });
   server.on("/api/status", HTTP_GET, handleStatus);
+  server.on("/api/admin/arm", HTTP_POST, handleAdminArm);
   server.on("/api/admin/session", HTTP_POST, handleAdminSession);
   server.on("/api/config", HTTP_GET, handleConfigRead);
   server.on("/api/config", HTTP_POST, handleConfigSave);
@@ -585,18 +643,28 @@ void onStationConnected() {
 
 void onStationDisconnected() { stopMdns(); }
 
-void enableWindow() {
+void confirmPhysicalUnlock() {
   begin();
-  if (WiFi.status() == WL_CONNECTED && !apMode) {
-    openAdminWindow(true);
-    Serial.println("Administrative settings unlocked for 10 minutes on the home LAN");
-    return;
-  }
-  if (!apMode) {
+
+  if (physicalChallengeExpired()) clearPhysicalChallenge();
+  const bool waitingBrowser = physicalChallengeArmed;
+
+  if (WiFi.status() != WL_CONNECTED && !apMode) {
     turnOnAp(true, true);
-  } else {
+  } else if (apMode) {
     openAdminWindow(true);
     showSetupScreen();
+  } else if (waitingBrowser) {
+    openAdminWindow(true);
+  }
+
+  if (waitingBrowser) {
+    physicalChallengeConfirmed = true;
+    Serial.println(
+        "Physical administration confirmed for the waiting browser session");
+  } else {
+    Serial.println(
+        "No browser challenge is waiting. Open Settings, tap Use physical unlock, then hold MENU + EXIT again");
   }
 }
 
@@ -614,6 +682,7 @@ void stopWindow() {
   adminWindowOpen = false;
   manualWindow = false;
   physicalToken = "";
+  clearPhysicalChallenge();
   if (apMode) {
     WiFi.softAPdisconnect(true);
     apMode = false;
@@ -626,6 +695,7 @@ void stopWindow() {
 
 void loop() {
   if (serverRunning) server.handleClient();
+  if (physicalChallengeExpired()) clearPhysicalChallenge();
   if (adminWindowOpen && manualWindow && !needsSetup() &&
       millis() - openedAt >= AppConfig::kConfigWindowMs) {
     stopWindow();

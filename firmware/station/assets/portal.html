@@ -8,7 +8,7 @@
 <style>
 :root{color-scheme:dark;--bg:#061118;--panel:#0c2029;--panel2:#102a34;--stroke:#31515b;--text:#effbf7;--muted:#9bb6b0;--accent:#8fe8bd;--warn:#ffd37c;--bad:#ff9c98;--shadow:0 18px 55px #0008}*{box-sizing:border-box}body{margin:0;background:radial-gradient(circle at 20% 0,#12313a 0,transparent 35%),var(--bg);color:var(--text);font:15px/1.5 system-ui,-apple-system,Segoe UI,sans-serif}.shell{width:min(1180px,100%);margin:auto;padding:16px}.topbar{display:flex;align-items:center;justify-content:space-between;gap:14px;padding:12px 0}.brand{display:flex;gap:11px;align-items:center;font-weight:800}.brandmark{display:grid;place-items:center;width:40px;height:40px;border:1px solid var(--accent);border-radius:11px;color:var(--accent)}.connection{display:flex;gap:8px;align-items:center;color:var(--muted);font-size:13px}.dot{width:9px;height:9px;border-radius:50%;background:var(--bad);box-shadow:0 0 12px currentColor}.connection.online .dot{background:var(--accent)}.tabs{position:sticky;top:0;z-index:5;display:grid;grid-template-columns:repeat(4,1fr);gap:7px;padding:8px;background:#07151bea;backdrop-filter:blur(14px);border:1px solid #2b444d;border-radius:14px}.tab{border:0;border-radius:10px;padding:11px 8px;background:transparent;color:var(--muted);font-weight:750}.tab.active{background:var(--panel2);color:var(--text)}.view{display:none;padding:18px 0}.view.active{display:block}.grid{display:grid;grid-template-columns:1.35fr .65fr;gap:16px}.panel{background:linear-gradient(145deg,#102832,#091a22);border:1px solid var(--stroke);border-radius:16px;padding:18px;box-shadow:var(--shadow)}.panel h2,.panel h3{margin:0 0 13px}.muted{color:var(--muted)}.screen{aspect-ratio:792/272;background:#f7f7f0;color:#111;border:10px solid #172329;border-radius:13px;padding:9px;overflow:hidden}.screen-grid{height:100%;display:grid;grid-template-columns:1.15fr .85fr;grid-template-rows:1fr 54px;gap:8px}.weather-main{display:grid;grid-template-columns:76px 1fr;align-items:center;border-right:2px solid #111}.weather-icon{font-size:47px;text-align:center}.weather-title small{display:block;font-weight:800;letter-spacing:.08em}.weather-title strong{display:block;font-size:31px;line-height:1}.weather-title p{margin:5px 0 0;font:10px/1.35 monospace}.sensor-pane{padding-left:7px}.sensor-pane>strong{font:800 9px monospace}.sensor-list{display:grid;gap:3px;margin-top:5px}.sensor-row{display:flex;justify-content:space-between;gap:6px;border-bottom:1px dotted #777;padding:2px 3px;font:7px monospace}.sensor-row.missing b{font-weight:500}.forecast{grid-column:1/3;display:grid;grid-template-columns:repeat(8,1fr);border-top:2px solid #111;padding-top:4px}.forecast div{text-align:center;font:6px monospace}.forecast b,.forecast span,.forecast small{display:block}.metrics{display:grid;grid-template-columns:repeat(2,1fr);gap:9px}.metric,.reading-card{background:#0b1c24;border:1px solid #294650;border-radius:12px;padding:12px}.metric span,.reading-card span{display:block;color:var(--muted);font-size:11px;text-transform:uppercase;letter-spacing:.05em}.metric strong,.reading-card b{display:block;margin-top:4px;font-size:17px}.reading-card small{display:block;color:var(--muted);margin-top:5px}.reading-card.missing{border-style:dashed}.actions{display:grid;grid-template-columns:repeat(3,1fr);gap:8px;margin-top:12px}.btn{border:1px solid #41636c;border-radius:10px;background:#102832;color:var(--text);padding:10px 12px;font-weight:750;cursor:pointer}.btn:hover{border-color:var(--accent)}.btn.primary{background:var(--accent);color:#082019;border-color:var(--accent)}.btn.danger{border-color:#8b4b4a;color:#ffc2bf}.btn:disabled{opacity:.45;cursor:not-allowed}.form-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:13px}.field{display:block;color:#cbe1dc;font-size:12px;font-weight:700}.field input,.field select{width:100%;margin-top:6px;padding:11px;border:1px solid #3b5d66;border-radius:9px;background:#071820;color:var(--text)}.field input:focus,.field select:focus,.btn:focus,.tab:focus{outline:3px solid #8fe8bd55;outline-offset:2px}.check{display:flex;align-items:center;gap:8px;color:#cbe1dc}.check input{width:18px;height:18px}.note{border-left:3px solid var(--accent);background:#102a2a;padding:11px 13px;border-radius:0 10px 10px 0}.warning{border-left-color:var(--warn)}.auth{display:grid;grid-template-columns:1fr auto;gap:9px;align-items:end;margin-bottom:14px}.node{border:1px dashed #456973;border-radius:13px;padding:14px;margin-top:12px}.node-head{display:flex;justify-content:space-between;align-items:center;gap:10px}.node-state{font-size:12px;color:var(--warn)}.gallery-list{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:9px}.picture{border:1px solid var(--stroke);border-radius:12px;padding:10px;background:#0a1a22;overflow:hidden}.picture small{display:block;min-height:34px;overflow-wrap:anywhere}.photo-preview{width:100%;max-width:792px;aspect-ratio:792/272;background:#fff;border-radius:10px;image-rendering:auto}.file-info{display:flex;flex-wrap:wrap;gap:8px;margin:9px 0;color:var(--muted);font-size:12px}.file-info span{border:1px solid #36535b;border-radius:999px;padding:4px 8px}.project-layout{display:grid;grid-template-columns:1fr 220px;gap:22px}.qr{display:block;width:200px;height:200px;padding:8px;background:white;border-radius:12px}.link{color:var(--accent);overflow-wrap:anywhere}.message{position:fixed;left:50%;bottom:16px;z-index:20;transform:translateX(-50%) translateY(140px);width:min(92vw,650px);padding:13px 15px;border:1px solid #65ad98;border-radius:12px;background:#102b31;box-shadow:var(--shadow);font-weight:700;transition:.24s}.message.show{transform:translateX(-50%) translateY(0)}.message.error{border-color:#b65c59}.hidden{display:none!important}.busy{animation:pulse 1.1s ease-in-out infinite}@keyframes pulse{50%{opacity:.55}}@media(max-width:800px){.shell{padding:10px}.grid,.form-grid,.project-layout{grid-template-columns:1fr}.actions{grid-template-columns:1fr 1fr}.gallery-list{grid-template-columns:repeat(2,1fr)}.screen{border-width:7px;padding:7px}.screen-grid{grid-template-columns:1.35fr 1fr}.weather-main{grid-template-columns:52px 1fr}.weather-icon{font-size:31px}.weather-title strong{font-size:25px}.weather-title p{font-size:7px}.sensor-row{font-size:6px}.forecast div{font-size:5px}.qr{width:min(65vw,220px);height:auto}.project-layout>div:last-child{display:flex;justify-content:center}.auth{grid-template-columns:1fr}}@media(max-width:460px){.brandmark{display:none}.tabs{gap:4px}.tab{font-size:10px;padding:9px 3px}.panel{padding:14px}.gallery-list{grid-template-columns:1fr}.actions{grid-template-columns:1fr}.screen-grid{grid-template-columns:1.3fr 1fr}.weather-main{grid-template-columns:42px 1fr}.weather-icon{font-size:25px}.metrics{grid-template-columns:1fr 1fr}}
 
-/* v4.7 mobile dashboard readability overrides */
+/* v4.8 mobile dashboard readability overrides */
 .weather-icon{display:grid;place-items:center;min-width:76px;color:#111;line-height:1}
 .weather-icon svg{display:block;width:70px;height:70px;overflow:visible}
 .weather-title{min-width:0;padding:4px 8px}
@@ -66,8 +66,8 @@
 </section>
 
 <section class="view" id="settings">
-<div class="panel"><h2>Administrator access</h2><p class="muted">The dashboard is always read-only. For a fresh installation the initial WEB PASS is <code>admin</code>. Change it during setup. If the password is forgotten, hold MENU and EXIT together for three seconds and use physical unlock below.</p><div class="auth"><label class="field">WEB PASS<input id="adminLogin" type="password" autocomplete="current-password" placeholder="Administrator password"></label><button class="btn primary" id="unlock">Unlock with password</button></div><div class="actions"><button class="btn" id="physicalUnlock" type="button">Use physical unlock</button><button class="btn" id="lockAdmin" type="button">Lock this browser</button></div><p id="passwordWarning" class="note warning hidden">The default administrator password is still active. Sensitive writes require physical confirmation until you replace it.</p><p id="authState" class="note">Administration is locked in this browser session.</p><p id="adminWindowState" class="note warning">Hold MENU and EXIT together for three seconds before saving network or node settings.</p></div>
-<div id="settingsContent" class="hidden"><div class="panel" style="margin-top:16px"><h2>Network and weather</h2><div class="form-grid"><label class="field">Home Wi-Fi SSID<input id="ssid" maxlength="32"></label><label class="field">New Wi-Fi password<input id="wifiPassword" type="password" maxlength="63" placeholder="Leave blank to keep current"></label><label class="field">City<input id="city" maxlength="30"></label><label class="field">Timezone<input id="timezone" maxlength="72"></label><label class="field">Latitude<input id="latitude" type="number" step="0.0001"></label><label class="field">Longitude<input id="longitude" type="number" step="0.0001"></label><label class="field">Weather update, minutes<input id="weatherMinutes" type="number" min="10" max="1440"></label><label class="field">Sensor update, minutes<input id="sensorMinutes" type="number" min="1" max="1440"></label><label class="field">Gallery auto-next, minutes<input id="galleryMinutes" type="number" min="5" max="1440"></label><label class="field">New fallback AP password<input id="apPassword" type="password" minlength="8" maxlength="63" placeholder="Leave blank to keep current"></label><label class="field">New WEB PASS<input id="adminPassword" type="password" minlength="8" maxlength="64" placeholder="Leave blank to keep current"></label></div><div class="actions"><button class="btn" id="findCity">Find city coordinates</button><label class="check"><input type="checkbox" id="bootGallery">Start in gallery mode</label></div><p class="note">The station stays connected to home Wi-Fi using modem sleep. Hold MENU and EXIT together for three seconds to unlock network and node changes for 10 minutes. If home Wi-Fi is unavailable, the station automatically opens the fallback AP.</p></div>
+<div class="panel"><h2>Administrator access</h2><p class="muted">Physical confirmation is the normal method. First tap <strong>Start physical unlock</strong>. Only then hold MENU and EXIT together on the station for three seconds. Tapping the web button alone never grants access. A custom WEB PASS is optional.</p><div class="actions"><button class="btn primary" id="physicalUnlock" type="button">Start physical unlock</button><button class="btn" id="lockAdmin" type="button">Lock this browser</button></div><div class="auth"><label class="field">WEB PASS (optional alternative)<input id="adminLogin" type="password" autocomplete="current-password" placeholder="Custom administrator password"></label><button class="btn" id="unlock">Unlock with password</button></div><p id="passwordWarning" class="note warning hidden">No custom WEB PASS is configured. This is safe for normal use because the default value cannot remotely unlock the station after setup. Use physical confirmation, or optionally set a new password below.</p><p id="authState" class="note">Administration is locked in this browser session.</p><p id="adminWindowState" class="note warning">Tap Start physical unlock first. Then hold MENU and EXIT together for three seconds.</p></div>
+<div id="settingsContent" class="hidden"><div class="panel" style="margin-top:16px"><h2>Network and weather</h2><div class="form-grid"><label class="field">Home Wi-Fi SSID<input id="ssid" maxlength="32"></label><label class="field">New Wi-Fi password<input id="wifiPassword" type="password" maxlength="63" placeholder="Leave blank to keep current"></label><label class="field">City<input id="city" maxlength="30"></label><label class="field">Timezone<input id="timezone" maxlength="72"></label><label class="field">Latitude<input id="latitude" type="number" step="0.0001"></label><label class="field">Longitude<input id="longitude" type="number" step="0.0001"></label><label class="field">Weather update, minutes<input id="weatherMinutes" type="number" min="10" max="1440"></label><label class="field">Sensor update, minutes<input id="sensorMinutes" type="number" min="1" max="1440"></label><label class="field">Gallery auto-next, minutes<input id="galleryMinutes" type="number" min="5" max="1440"></label><label class="field">New fallback AP password<input id="apPassword" type="password" minlength="8" maxlength="63" placeholder="Leave blank to keep current"></label><label class="field">New WEB PASS (optional)<input id="adminPassword" type="password" minlength="8" maxlength="64" placeholder="Leave blank to keep current"></label></div><div class="actions"><button class="btn" id="findCity">Find city coordinates</button><label class="check"><input type="checkbox" id="bootGallery">Start in gallery mode</label></div><p class="note">The station stays connected to home Wi-Fi using modem sleep. Physical unlock is a two-step confirmation: start it in this browser, then hold MENU and EXIT together for three seconds. A custom WEB PASS is optional and can be changed after physical unlock without entering the old password. If home Wi-Fi is unavailable, the station automatically opens the fallback AP.</p></div>
 <div class="panel" style="margin-top:16px"><div class="node-head"><div><h2>Remote sensor nodes</h2><p class="muted">Import the profile downloaded after configuring an ESP32-C3. Importing the profile pairs the node without copying a secret by hand.</p></div><button class="btn" id="addNode">Add manually</button></div><p class="note warning"><strong>Network requirement:</strong> the station and every sensor node must use the same local 2.4 GHz Wi-Fi or IoT network. Client/AP isolation must be disabled. A typical isolated guest network prevents the station from reading the node.</p><div class="form-grid"><label class="field">Import node profile (.node.json)<input id="nodeProfile" type="file" accept="application/json,.json,.node.json"></label><div><button class="btn primary" id="importNode" type="button">Import profile</button></div></div><div id="nodes"></div></div>
 <div class="panel" style="margin-top:16px"><button class="btn primary" id="save">Save settings and restart</button></div></div>
 </section>
@@ -90,6 +90,7 @@ let images = [];
 let lastBitmap = null;
 let adminBasicToken = sessionStorage.getItem('weatherAdminBasic') || '';
 let adminPhysicalToken = sessionStorage.getItem('weatherAdminPhysical') || '';
+let physicalUnlockSequence = 0;
 
 const notify = (text, error = false) => {
   const box = $('#message');
@@ -249,10 +250,10 @@ function renderStatus(status) {
   warning.classList.toggle('hidden', !status.adminPasswordDefault);
   const adminState = $('#adminWindowState');
   if (status.adminWindowActive) {
-    adminState.textContent = `Physical settings window is open${status.adminWindowSeconds ? ` for about ${Math.ceil(status.adminWindowSeconds / 60)} more minute(s)` : ''}. Tap “Use physical unlock” to authorize this browser without the password.`;
+    adminState.textContent = `A physical administration window is open${status.adminWindowSeconds ? ` for about ${Math.ceil(status.adminWindowSeconds / 60)} more minute(s)` : ''}. A browser still needs its own confirmed challenge token.`;
     adminState.classList.remove('warning');
   } else {
-    adminState.textContent = 'Hold MENU and EXIT together for three seconds before saving network or node settings, or to recover a forgotten password.';
+    adminState.textContent = 'Tap Start physical unlock, then hold MENU and EXIT together for three seconds on the station.';
     adminState.classList.add('warning');
     if (adminPhysicalToken) {
       adminPhysicalToken = '';
@@ -303,7 +304,7 @@ function requireAdmin() {
   if (hasAdminSession()) return true;
   switchTab('settings');
   $('#adminLogin').focus();
-  notify('Use the WEB PASS or hold MENU + EXIT and choose physical unlock', true);
+  notify('Use a custom WEB PASS, or start physical unlock and then hold MENU + EXIT', true);
   return false;
 }
 
@@ -322,7 +323,7 @@ $$('[data-action]').forEach(button => button.onclick = () => action(button.datas
 
 $('#unlock').onclick = async () => {
   const password = $('#adminLogin').value;
-  if (!password) return notify('Enter the WEB PASS. A fresh installation starts with admin.', true);
+  if (!password) return notify('Enter your custom WEB PASS, or use physical unlock instead.', true);
   adminBasicToken = basicToken('admin', password);
   try {
     await loadConfig();
@@ -337,22 +338,56 @@ $('#unlock').onclick = async () => {
   }
 };
 
+const wait = milliseconds => new Promise(resolve => setTimeout(resolve, milliseconds));
+
 $('#physicalUnlock').onclick = async () => {
+  const sequence = ++physicalUnlockSequence;
+  const button = $('#physicalUnlock');
+  button.disabled = true;
+  button.textContent = 'Waiting for buttons...';
+  adminPhysicalToken = '';
+  sessionStorage.removeItem('weatherAdminPhysical');
   try {
-    const session = await api('/api/admin/session', {
+    const armed = await api('/api/admin/arm', {
       method: 'POST',
       headers: {'X-Weather-Config': '1'},
       body: '{}'
     });
-    if (!session.token) throw Error('The station did not return a physical session token');
-    adminPhysicalToken = session.token;
-    sessionStorage.setItem('weatherAdminPhysical', adminPhysicalToken);
-    await loadConfig();
-    $('#settingsContent').classList.remove('hidden');
-    $('#authState').textContent = 'Administration unlocked by physical confirmation for this browser tab.';
-    notify(session.passwordChangeRequired ? 'Unlocked. Replace the default WEB PASS before saving.' : 'Physical administration unlocked');
+    if (!armed.challenge) throw Error('The station could not start a physical unlock request');
+    $('#authState').textContent = 'Now hold MENU and EXIT together on the station for three seconds. Waiting for confirmation...';
+    notify('Hold MENU + EXIT together for 3 seconds');
+
+    const deadline = Date.now() + Math.max(15000, Number(armed.expiresInSeconds || 60) * 1000);
+    while (Date.now() < deadline && sequence === physicalUnlockSequence) {
+      await wait(800);
+      const response = await fetch('/api/admin/session', {
+        method: 'POST',
+        cache: 'no-store',
+        headers: {'Content-Type': 'application/json', 'X-Weather-Config': '1'},
+        body: JSON.stringify({challenge: armed.challenge})
+      });
+      const session = await response.json().catch(() => ({}));
+      if (response.status === 423 && session.waiting) continue;
+      if (!response.ok) throw Error(session.error || `HTTP ${response.status}`);
+      if (!session.token) throw Error('The station did not return a physical session token');
+
+      adminPhysicalToken = session.token;
+      sessionStorage.setItem('weatherAdminPhysical', adminPhysicalToken);
+      await loadConfig();
+      $('#settingsContent').classList.remove('hidden');
+      $('#authState').textContent = 'Administration unlocked by a fresh physical confirmation for this browser tab.';
+      notify('Physical administration unlocked');
+      return;
+    }
+    throw Error('Physical confirmation timed out. Start again, then hold MENU + EXIT for 3 seconds.');
   } catch (error) {
+    $('#authState').textContent = 'Physical unlock was not completed.';
     notify(error.message, true);
+  } finally {
+    if (sequence === physicalUnlockSequence) {
+      button.disabled = false;
+      button.textContent = 'Start physical unlock';
+    }
   }
 };
 
@@ -479,9 +514,6 @@ $('#save').onclick = async () => {
   if (!requireAdmin()) return;
   try {
     const data = collectConfig();
-    if ($('#passwordWarning') && !$('#passwordWarning').classList.contains('hidden') && !data.adminPassword) {
-      throw Error('Replace the default WEB PASS before saving. Use at least 8 characters.');
-    }
     await api('/api/config', writeOptions(data), true);
     notify('Saved. The station is restarting. Use its LAN address after reconnecting.');
   } catch (error) {

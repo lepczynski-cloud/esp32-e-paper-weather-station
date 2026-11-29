@@ -14,7 +14,7 @@
 #include <math.h>
 
 namespace {
-constexpr char kFirmwareVersion[] = "4.7.0";
+constexpr char kFirmwareVersion[] = "4.8.0";
 constexpr char kSerialProtocol[] = "epaper-weather-node-usb-v1";
 constexpr int kInsidePin = 4;
 constexpr int kOutsidePin = 5;

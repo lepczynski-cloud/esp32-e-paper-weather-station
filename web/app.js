@@ -65,7 +65,7 @@ async function loadGallery() {
     button.addEventListener('click', () => selectPhoto(index,true));
     const source = document.createElement('a'); source.className = 'photo-credit';
     source.href = item.page; source.target = '_blank'; source.rel = 'noopener noreferrer';
-    source.textContent = 'Photo: ' + item.author + ' / Unsplash ↗';
+    source.textContent = 'Source: ' + item.author + ' / ' + (item.license || 'free-use license') + ' ↗';
     wrapper.append(button,source); artGrid.append(wrapper);
   }
 }
@@ -87,7 +87,7 @@ document.querySelectorAll('.navlinks a').forEach(link => link.addEventListener('
 }));
 
 (async () => {
-  const manifests = ['manifest-station-factory.json', 'manifest-node-factory.json'];
+  const manifests = ['manifest-station.json', 'manifest-node.json'];
   const results = await Promise.all(manifests.map(async url => {
     try {
       const response = await fetch(url, {cache:'no-store'});
@@ -103,6 +103,6 @@ document.querySelectorAll('.navlinks a').forEach(link => link.addEventListener('
       button.style.opacity = '.4'; button.style.pointerEvents = 'none';
     });
   } else {
-    status.textContent = 'USB firmware packages are available for ESP32-S3 and ESP32-C3. Use desktop Chrome or Edge.';
+    status.textContent = 'USB installers are available for ESP32-S3 and ESP32-C3. Each installer offers one Erase device checkbox: leave it clear to preserve settings, or select it for a clean installation.';
   }
 })();

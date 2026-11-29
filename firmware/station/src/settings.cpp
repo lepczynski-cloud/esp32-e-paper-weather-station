@@ -104,6 +104,101 @@ void loadNode(JsonVariantConst item, NodeConfig& node) {
   node.outsideLabel = String(item["outsideLabel"] | "Outside");
   node.enabled = item["enabled"] | true;
 }
+
+bool loadSettingsText(const String& text, int& schema) {
+  if (text.isEmpty()) return false;
+  JsonDocument data;
+  if (deserializeJson(data, text)) return false;
+
+  settings = StationSettings();
+  schema = data["schema"] | 0;
+  settings.ssid = String(data["ssid"] | "");
+  settings.wifiPassword = String(data["wifiPassword"] | "");
+  settings.apPassword = String(data["apPassword"] | "");
+  settings.adminPassword = String(data["adminPassword"] | "");
+  settings.city = String(data["city"] | "Poznan");
+  settings.timezone = String(data["timezone"] | AppConfig::kTimeZone);
+  settings.latitude = data["latitude"] | 52.4064f;
+  settings.longitude = data["longitude"] | 16.9252f;
+  settings.weatherMinutes = data["weatherMinutes"] | 60;
+  settings.sensorMinutes = data["sensorMinutes"] | 15;
+  settings.galleryMinutes = data["galleryMinutes"] | 30;
+  settings.bootGallery = data["bootGallery"] | false;
+
+  JsonArrayConst nodes = data["nodes"].as<JsonArrayConst>();
+  for (JsonVariantConst item : nodes) {
+    if (settings.nodeCount >= AppConfig::kMaxNodes) break;
+    loadNode(item, settings.nodes[settings.nodeCount++]);
+  }
+  return true;
+}
+
+bool sanitizeLoadedSettings() {
+  bool changed = false;
+  const auto resetString = [&](String& value, const String& fallback,
+                               const size_t maxLength,
+                               const bool allowEmpty) {
+    if (!printable(value, maxLength, allowEmpty)) {
+      value = fallback;
+      changed = true;
+    }
+  };
+
+  resetString(settings.ssid, "", 32, true);
+  resetString(settings.wifiPassword, "", 63, true);
+  resetString(settings.apPassword, "", 63, true);
+  resetString(settings.city, "Poznan", 30, false);
+  resetString(settings.timezone, AppConfig::kTimeZone, 72, false);
+  resetString(settings.adminPassword, "admin", 64, true);
+
+  if (!isfinite(settings.latitude) || settings.latitude < -90 ||
+      settings.latitude > 90) {
+    settings.latitude = 52.4064f;
+    changed = true;
+  }
+  if (!isfinite(settings.longitude) || settings.longitude < -180 ||
+      settings.longitude > 180) {
+    settings.longitude = 16.9252f;
+    changed = true;
+  }
+  if (settings.weatherMinutes < 10 || settings.weatherMinutes > 1440) {
+    settings.weatherMinutes = 60;
+    changed = true;
+  }
+  if (settings.sensorMinutes < 1 || settings.sensorMinutes > 1440) {
+    settings.sensorMinutes = 15;
+    changed = true;
+  }
+  if (settings.galleryMinutes < 5 || settings.galleryMinutes > 1440) {
+    settings.galleryMinutes = 30;
+    changed = true;
+  }
+
+  for (uint8_t i = 0; i < settings.nodeCount; ++i) {
+    NodeConfig& node = settings.nodes[i];
+    if (!printable(node.name, 24)) {
+      node.name = String("Node ") + String(i + 1);
+      changed = true;
+    }
+    if (!printable(node.insideLabel, 24)) {
+      node.insideLabel = "Inside";
+      changed = true;
+    }
+    if (!printable(node.outsideLabel, 24)) {
+      node.outsideLabel = "Outside";
+      changed = true;
+    }
+    if (node.enabled &&
+        (!validIdentifier(node.id, 24) || !validHost(node.host) ||
+         !validSecret(node.secret))) {
+      // Preserve the entry for repair in the UI, but never let a malformed
+      // legacy node block station startup after a firmware update.
+      node.enabled = false;
+      changed = true;
+    }
+  }
+  return changed;
+}
 }  // namespace
 
 String deviceId() {
@@ -126,46 +221,34 @@ bool adminPasswordIsDefault() { return settings.adminPassword == "admin"; }
 
 void begin() {
   settings = StationSettings();
+  String primary;
+  String backup;
   Preferences store;
   if (store.begin("ws-settings", true)) {
-    const String text = store.getString("json", "");
-    if (!text.isEmpty()) {
-      JsonDocument data;
-      if (!deserializeJson(data, text)) {
-        settings.ssid = String(data["ssid"] | "");
-        settings.wifiPassword = String(data["wifiPassword"] | "");
-        settings.apPassword = String(data["apPassword"] | "");
-        settings.adminPassword = String(data["adminPassword"] | "");
-        settings.city = String(data["city"] | "Poznan");
-        settings.timezone = String(data["timezone"] | AppConfig::kTimeZone);
-        settings.latitude = data["latitude"] | 52.4064f;
-        settings.longitude = data["longitude"] | 16.9252f;
-        settings.weatherMinutes = data["weatherMinutes"] | 60;
-        settings.sensorMinutes = data["sensorMinutes"] | 15;
-        settings.galleryMinutes = data["galleryMinutes"] | 30;
-        settings.bootGallery = data["bootGallery"] | false;
-
-        JsonArrayConst nodes = data["nodes"].as<JsonArrayConst>();
-        for (JsonVariantConst item : nodes) {
-          if (settings.nodeCount >= AppConfig::kMaxNodes) break;
-          loadNode(item, settings.nodes[settings.nodeCount++]);
-        }
-      }
-    }
+    primary = store.getString("json", "");
+    backup = store.getString("backup", "");
     store.end();
   }
 
-  bool generated = false;
+  int schema = 0;
+  bool loaded = loadSettingsText(primary, schema);
+  bool recoveredFromBackup = false;
+  if (!loaded && !backup.isEmpty()) {
+    loaded = loadSettingsText(backup, schema);
+    recoveredFromBackup = loaded;
+  }
+  if (!loaded) settings = StationSettings();
+
+  bool generated = sanitizeLoadedSettings();
   if (settings.apPassword.length() < 8) {
     // The fallback hotspot is temporary. A per-device eight-digit PIN is
-    // easier to enter on a phone than the previous long random password.
+    // easier to enter on a phone than a long random password.
     settings.apPassword = randomNumericPin(8);
     generated = true;
   }
   if (settings.adminPassword.isEmpty()) {
-    // Fresh devices start with a documented password, but sensitive writes
-    // still require physical confirmation. The portal clearly asks the owner
-    // to replace this password during initial setup.
+    // The default value cannot remotely unlock the station after setup.
+    // Physical confirmation is the normal administration method.
     settings.adminPassword = "admin";
     generated = true;
   }
@@ -173,12 +256,16 @@ void begin() {
     settings.apPassword = randomNumericPin(8);
     generated = true;
   }
-  if (generated) save();
+
+  if (recoveredFromBackup) {
+    Serial.println("Recovered station settings from the NVS backup copy");
+  }
+  if (generated || recoveredFromBackup || schema < 4) save();
 }
 
 bool save() {
   JsonDocument doc;
-  doc["schema"] = 3;
+  doc["schema"] = 4;
   doc["ssid"] = settings.ssid;
   doc["wifiPassword"] = settings.wifiPassword;
   doc["apPassword"] = settings.apPassword;
@@ -211,6 +298,14 @@ bool save() {
 
   Preferences store;
   if (!store.begin("ws-settings", false)) return false;
+  const String previous = store.getString("json", "");
+  if (!previous.isEmpty() && previous != result) {
+    JsonDocument previousDocument;
+    if (!deserializeJson(previousDocument, previous) &&
+        previousDocument.is<JsonObject>()) {
+      store.putString("backup", previous);
+    }
+  }
   const size_t written = store.putString("json", result);
   store.end();
   return written > 0;
@@ -307,15 +402,7 @@ bool applyJson(JsonVariantConst source, String& error) {
       error = "Admin password must be at least 8 characters";
       return false;
     }
-    if (adminPassword == "admin") {
-      error = "Choose a non-default admin password";
-      return false;
-    }
     next.adminPassword = adminPassword;
-  }
-  if (next.adminPassword == "admin") {
-    error = "Replace the default admin password before saving";
-    return false;
   }
   if (next.apPassword == next.adminPassword) {
     error = "Setup Wi-Fi and admin passwords must be different";

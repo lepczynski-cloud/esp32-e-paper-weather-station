@@ -10,6 +10,20 @@
 #include "settings.h"
 
 namespace {
+WeatherService::ServiceCallback serviceCallback = nullptr;
+
+void serviceUi() {
+  if (serviceCallback != nullptr) serviceCallback();
+}
+
+void cooperativeDelay(const uint32_t durationMs) {
+  const uint32_t startedAt = millis();
+  while (millis() - startedAt < durationMs) {
+    serviceUi();
+    delay(20);
+  }
+}
+
 WeatherKind classifyWmo(int code) {
   if (code == 0) return WeatherKind::kClear;
   if (code <= 3) return WeatherKind::kClouds;
@@ -30,7 +44,9 @@ bool downloadJson(const String& url, JsonDocument& document, String& error) {
     if (!http.begin(tls, url)) {
       error = "HTTP initialization failed";
     } else {
+      serviceUi();
       int code = http.GET();
+      serviceUi();
       if (code == 200) {
         document.clear();
         DeserializationError jsonError = deserializeJson(document, http.getStream());
@@ -43,13 +59,17 @@ bool downloadJson(const String& url, JsonDocument& document, String& error) {
       http.end();
       if (code == 400 || code == 401 || code == 403 || code == 404) return false;
     }
-    delay(400);
+    cooperativeDelay(400);
   }
   return false;
 }
 }
 
 namespace WeatherService {
+void setServiceCallback(const ServiceCallback callback) {
+  serviceCallback = callback;
+}
+
 void reset(WeatherSnapshot& d) {
   memset(&d, 0, sizeof(d));
   snprintf(d.city, sizeof(d.city), "%s", SettingsStore::settings.city.c_str());

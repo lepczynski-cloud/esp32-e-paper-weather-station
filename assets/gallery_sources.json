@@ -1,12 +1,82 @@
 [
-  {"name":"cyber-hacker","title":"Hacker After Dark","author":"Muhamed Alaa","page":"https://unsplash.com/photos/man-in-hoodie-working-on-laptop-in-dark-room-S8oQZrUf-hc","image":"https://images.unsplash.com/photo-1771061863061-8ffdddb28098"},
-  {"name":"electric-guitar","title":"Electric Guitar","author":"Mikkel Bech","page":"https://unsplash.com/photos/closeup-photography-of-electric-guitar-OwMIhcZu_X8","image":"https://images.unsplash.com/photo-1508186736123-44a5fcb36f9f"},
-  {"name":"roman-colosseum","title":"The Colosseum","author":"Mathew Schwartz","page":"https://unsplash.com/photos/coliseum-italy-s87bBFZviAU","image":"https://images.unsplash.com/photo-1515542622106-78bda8ba0e5b"},
-  {"name":"cyberpunk-tokyo","title":"Neon Tokyo","author":"Gene Brutty","page":"https://unsplash.com/photos/a-crosswalk-in-front-of-a-building-at-night-r0qyJOiPfgA","image":"https://images.unsplash.com/photo-1635205410406-d37ab6876111"},
-  {"name":"mount-fuji","title":"Mount Fuji","author":"Bryan Heng","page":"https://unsplash.com/photos/mount-fuji-reflecting-in-lake-kawaguchi-KAeQFByCzDs","image":"https://images.unsplash.com/photo-1792676569100-d3cc762881ff"},
-  {"name":"planet-earth","title":"Planet Earth","author":"Javier Miranda","page":"https://unsplash.com/photos/a-view-of-the-earth-from-space-Jn2EaLLYZfY","image":"https://images.unsplash.com/photo-1643330683233-ff2ac89b002c"},
-  {"name":"cat-portrait","title":"Monochrome Cat","author":"Ruben Mavarez","page":"https://unsplash.com/photos/a-black-and-white-close-up-of-a-cat-Z6Z5m6cvwzY","image":"https://images.unsplash.com/photo-1769084644146-a0fb34fca3c1"},
-  {"name":"ocean-lighthouse","title":"Pacific Lighthouse","author":"Venti Views","page":"https://unsplash.com/photos/lighthouse-silhouetted-against-a-vibrant-sunset-over-the-ocean-pG3-eYjiJCE","image":"https://images.unsplash.com/photo-1759852157552-5c99b71292a5"},
-  {"name":"racing-cars","title":"Racing Machines","author":"Matys Ouvrard","page":"https://unsplash.com/photos/formula-1-race-cars-speeding-around-a-track-KJuB7nTF58k","image":"https://images.unsplash.com/photo-1773142181818-5842662aea51"},
-  {"name":"moon-and-earth","title":"Moon & Earth","author":"NASA","page":"https://unsplash.com/photos/the-moon-and-a-sliver-of-earth-in-space-TFEQaoQNcLg","image":"https://images.unsplash.com/photo-1777195680756-8aa4f1d00162"}
+  {
+    "name": "vintage-mainframe",
+    "title": "Vintage Mainframe Room",
+    "author": "Warren K. Leffler / U.S. News & World Report Collection",
+    "license": "Public domain (Library of Congress, no known restrictions)",
+    "page": "https://commons.wikimedia.org/wiki/File:Dept_of_Agriculture_Computer_Room.jpg",
+    "image": "https://upload.wikimedia.org/wikipedia/commons/d/d2/Dept_of_Agriculture_Computer_Room.jpg"
+  },
+  {
+    "name": "electric-guitar",
+    "title": "Electric Guitar",
+    "author": "Mikkel Bech",
+    "license": "Unsplash License",
+    "page": "https://unsplash.com/photos/closeup-photography-of-electric-guitar-OwMIhcZu_X8",
+    "image": "https://images.unsplash.com/photo-1508186736123-44a5fcb36f9f"
+  },
+  {
+    "name": "roman-colosseum",
+    "title": "The Colosseum",
+    "author": "Mathew Schwartz",
+    "license": "Unsplash License",
+    "page": "https://unsplash.com/photos/coliseum-italy-s87bBFZviAU",
+    "image": "https://images.unsplash.com/photo-1515542622106-78bda8ba0e5b"
+  },
+  {
+    "name": "cyberpunk-tokyo",
+    "title": "Neon Tokyo",
+    "author": "Gene Brutty",
+    "license": "Unsplash License",
+    "page": "https://unsplash.com/photos/a-crosswalk-in-front-of-a-building-at-night-r0qyJOiPfgA",
+    "image": "https://images.unsplash.com/photo-1635205410406-d37ab6876111"
+  },
+  {
+    "name": "mount-fuji",
+    "title": "Mount Fuji",
+    "author": "Bryan Heng",
+    "license": "Unsplash License",
+    "page": "https://unsplash.com/photos/mount-fuji-reflecting-in-lake-kawaguchi-KAeQFByCzDs",
+    "image": "https://images.unsplash.com/photo-1792676569100-d3cc762881ff"
+  },
+  {
+    "name": "planet-earth",
+    "title": "Planet Earth",
+    "author": "Javier Miranda",
+    "license": "Unsplash License",
+    "page": "https://unsplash.com/photos/a-view-of-the-earth-from-space-Jn2EaLLYZfY",
+    "image": "https://images.unsplash.com/photo-1643330683233-ff2ac89b002c"
+  },
+  {
+    "name": "cat-portrait",
+    "title": "Monochrome Cat",
+    "author": "Ruben Mavarez",
+    "license": "Unsplash License",
+    "page": "https://unsplash.com/photos/a-black-and-white-close-up-of-a-cat-Z6Z5m6cvwzY",
+    "image": "https://images.unsplash.com/photo-1769084644146-a0fb34fca3c1"
+  },
+  {
+    "name": "ocean-lighthouse",
+    "title": "Pacific Lighthouse",
+    "author": "Venti Views",
+    "license": "Unsplash License",
+    "page": "https://unsplash.com/photos/lighthouse-silhouetted-against-a-vibrant-sunset-over-the-ocean-pG3-eYjiJCE",
+    "image": "https://images.unsplash.com/photo-1759852157552-5c99b71292a5"
+  },
+  {
+    "name": "racing-cars",
+    "title": "Racing Machines",
+    "author": "Matys Ouvrard",
+    "license": "Unsplash License",
+    "page": "https://unsplash.com/photos/formula-1-race-cars-speeding-around-a-track-KJuB7nTF58k",
+    "image": "https://images.unsplash.com/photo-1773142181818-5842662aea51"
+  },
+  {
+    "name": "moon-and-earth",
+    "title": "Moon & Earth",
+    "author": "NASA",
+    "license": "Unsplash License",
+    "page": "https://unsplash.com/photos/the-moon-and-a-sliver-of-earth-in-space-TFEQaoQNcLg",
+    "image": "https://images.unsplash.com/photo-1777195680756-8aa4f1d00162"
+  }
 ]

@@ -17,6 +17,19 @@ uint8_t readingCount = 0;
 
 namespace {
 constexpr char kReadingsPath[] = "/api/v1/readings";
+ServiceCallback serviceCallback = nullptr;
+
+void serviceUi() {
+  if (serviceCallback != nullptr) serviceCallback();
+}
+
+void cooperativeDelay(const uint32_t durationMs) {
+  const uint32_t startedAt = millis();
+  while (millis() - startedAt < durationMs) {
+    serviceUi();
+    delay(20);
+  }
+}
 
 String shortName(const String& node, const String& label) {
   const String prefix = node.substring(0, 7);
@@ -145,6 +158,7 @@ FetchResult fetch(const NodeConfig& node) {
     return result;
   }
 
+  serviceUi();
   IPAddress address;
   if (!resolveHost(node.host, address)) {
     result.state = "name-not-resolved";
@@ -172,7 +186,9 @@ FetchResult fetch(const NodeConfig& node) {
     http.addHeader("X-Nonce", nonce);
     http.addHeader("X-Signature", signature);
 
+    serviceUi();
     const int status = http.GET();
+    serviceUi();
     if (status == HTTP_CODE_OK) {
       JsonDocument json;
       const DeserializationError parsed = deserializeJson(json, http.getStream());
@@ -207,11 +223,15 @@ FetchResult fetch(const NodeConfig& node) {
     Serial.printf("Sensor node %s (%s): attempt %u/%u failed: %s\n",
                   node.name.c_str(), node.host.c_str(), attempt,
                   AppConfig::kNodeHttpAttempts, result.state.c_str());
-    if (attempt < AppConfig::kNodeHttpAttempts) delay(250);
+    if (attempt < AppConfig::kNodeHttpAttempts) cooperativeDelay(250);
   }
   return result;
 }
 }  // namespace
+
+void setServiceCallback(const ServiceCallback callback) {
+  serviceCallback = callback;
+}
 
 void refreshOffline() {
   readingCount = 0;
@@ -234,7 +254,9 @@ void refresh() {
     appendSensor(node.name, node.insideLabel, "waiting");
     appendSensor(node.name, node.outsideLabel, "waiting");
 
+    serviceUi();
     const FetchResult fetched = fetch(node);
+    serviceUi();
     for (uint8_t offset = 0; offset < 2; ++offset) {
       readings[start + offset].state = fetched.state;
       readings[start + offset].rssiDbm = fetched.rssi;

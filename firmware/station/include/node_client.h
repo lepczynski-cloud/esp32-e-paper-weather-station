@@ -7,6 +7,8 @@
 #include "settings.h"
 
 namespace NodeClient {
+using ServiceCallback = void (*)();
+
 struct Entry {
   String name;
   String nodeName;
@@ -19,6 +21,7 @@ struct Entry {
 constexpr uint8_t kMaxReadings = AppConfig::kMaxNodes * 2;
 extern Entry readings[kMaxReadings];
 extern uint8_t readingCount;
+void setServiceCallback(ServiceCallback callback);
 void refresh();
 void refreshOffline();
 }  // namespace NodeClient

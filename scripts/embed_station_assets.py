@@ -2,8 +2,8 @@
 """Embed the local management portal and default EPD gallery in firmware.
 
 The portal remains available even when LittleFS is empty or damaged. Gallery
-frames are embedded as a read-only recovery source, then copied to LittleFS on
-first boot so users can delete them or add their own images.
+frames are embedded as a read-only recovery source, then seeded or migrated in
+LittleFS so firmware updates can refresh defaults without deleting user images.
 """
 from __future__ import annotations
 

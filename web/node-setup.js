@@ -132,7 +132,7 @@ function profileFrom(config, response) {
     schema: 2,
     type: 'epaper-weather-node',
     createdAt: new Date().toISOString(),
-    firmware: response.firmware || '4.7.0',
+    firmware: response.firmware || '4.8.0',
     id: response.nodeId,
     name: config.nodeName,
     host: response.hostname,

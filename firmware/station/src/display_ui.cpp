@@ -482,7 +482,7 @@ void renderInfo(const String& lastIp, const String& hostname,
 
     display.drawLine(20, 224, 525, 224, GxEPD_BLACK);
     setFont(&FreeMono9pt7b);
-    printText(22, 249, "MENU+EXIT 3s admin | rotary back");
+    printText(22, 249, "WEB request -> MENU+EXIT 3s | rotary back");
 
     drawQr(panelUrl.c_str(), 542, 55, 112);
     drawQr(ProjectInfo::kProjectUrl, 670, 55, 112);
@@ -525,8 +525,8 @@ void renderSetup(const String& ssid, const String& apPassword,
 
     display.drawLine(18, 220, 520, 220, GxEPD_BLACK);
     setFont(&FreeMono9pt7b);
-    printText(20, 245, "Default WEB PASS is admin - change it");
-    printText(20, 266, "MENU+EXIT 3s unlocks settings/recovery");
+    printText(20, 245, "Default WEB PASS admin | custom optional");
+    printText(20, 266, "Start unlock in WEB, then MENU+EXIT 3s");
 
     drawQr(portalUrl.c_str(), 542, 54, 112);
     drawQr(projectUrl.c_str(), 670, 54, 112);
@@ -534,7 +534,7 @@ void renderSetup(const String& ssid, const String& apPassword,
     printCentered(540, 662, 185, "PANEL");
     printCentered(666, 788, 185, "PROJECT");
     printCentered(535, 788, 215, "Management and project QR codes");
-    printCentered(535, 788, 240, "MENU+EXIT 3s = physical admin unlock");
+    printCentered(535, 788, 240, "WEB request, then MENU+EXIT 3s");
   } while (display.nextPage());
   display.hibernate();
 }

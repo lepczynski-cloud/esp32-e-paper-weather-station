@@ -13,6 +13,15 @@
 namespace {
 
 DHT dht(BoardPins::kDhtData, DHT11);
+LocalSensor::ServiceCallback serviceCallback = nullptr;
+
+void cooperativeDelay(const uint32_t durationMs) {
+  const uint32_t startedAt = millis();
+  while (millis() - startedAt < durationMs) {
+    if (serviceCallback != nullptr) serviceCallback();
+    delay(20);
+  }
+}
 
 bool valuesPlausible(const float temperature, const float humidity) {
   // Deliberately wider than the nominal DHT11 range so a real cold reading is
@@ -34,6 +43,10 @@ void printLineState() {
 }  // namespace
 
 namespace LocalSensor {
+
+void setServiceCallback(const ServiceCallback callback) {
+  serviceCallback = callback;
+}
 
 void begin() {
   Serial.print(F("Local DHT11 on GPIO "));
@@ -81,7 +94,7 @@ SensorReading readWithRetries() {
     if (isnan(humidity)) Serial.println(F("NaN")); else Serial.println(humidity, 1);
 
     if (attempt < AppConfig::kDhtReadAttempts) {
-      delay(AppConfig::kDhtRetryDelayMs);
+      cooperativeDelay(AppConfig::kDhtRetryDelayMs);
     }
   }
 

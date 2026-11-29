@@ -1,96 +1,133 @@
 #!/usr/bin/env python3
-"""Validate and bundle ESP32-S3/C3 factory and app-only binaries for ESP Web Tools."""
-import argparse, hashlib, json, pathlib, shutil, subprocess, sys
+"""Publish robust ESP Web Tools manifests for station and sensor node.
 
-ROOT=pathlib.Path(__file__).resolve().parents[1]
-WEB=ROOT/'web'
-DIST=ROOT/'dist'
+Each manifest writes the bootloader, partition table and application as separate
+parts. ESP Web Tools shows one "Erase device" checkbox:
 
-STATION=ROOT/'firmware/station/.pio/build/crowpanel_579'
-NODE=ROOT/'firmware/sensor-node/.pio/build/esp32c3_supermini'
+* unchecked: NVS settings and the station's LittleFS custom pictures survive;
+* checked: the complete flash is erased before the same firmware is installed.
+
+The ten default gallery pictures are embedded in the station application, so
+both paths boot with the offline gallery available. A separate LittleFS image is
+intentionally not flashed by the browser installer.
+"""
+from __future__ import annotations
+
+import argparse
+import hashlib
+import json
+import pathlib
+import shutil
+import sys
+
+ROOT = pathlib.Path(__file__).resolve().parents[1]
+WEB = ROOT / "web"
+DIST = ROOT / "dist"
+STATION = ROOT / "firmware/station/.pio/build/crowpanel_579"
+NODE = ROOT / "firmware/sensor-node/.pio/build/esp32c3_supermini"
+VERSION = "4.8.0"
 
 
-def check_binary(path, kind, max_size=None):
+def check_binary(path: pathlib.Path, kind: str, max_size: int | None = None) -> None:
     if not path.is_file() or path.stat().st_size == 0:
-        raise SystemExit(f'Missing compiled {kind}: {path}')
+        raise SystemExit(f"Missing compiled {kind}: {path}")
     if max_size and path.stat().st_size > max_size:
-        raise SystemExit(f'{kind} exceeds partition size: {path.stat().st_size} > {max_size}')
+        raise SystemExit(
+            f"{kind} exceeds partition size: {path.stat().st_size} > {max_size}"
+        )
 
 
-def execute(arguments):
-    print('+',' '.join(map(str,arguments)))
-    subprocess.run(list(map(str,arguments)),check=True)
+def publish(source: pathlib.Path, device: str, role: str) -> str:
+    raw = source.read_bytes()
+    digest = hashlib.sha256(raw).hexdigest()
+    output = DIST / "firmware"
+    output.mkdir(parents=True, exist_ok=True)
+    destination = output / f"{device}-{role}-{digest[:12]}.bin"
+    destination.write_bytes(raw)
+    print(
+        f"{destination.name}: {len(raw):,} bytes; SHA-256 {digest}",
+        flush=True,
+    )
+    return "firmware/" + destination.name
 
 
-def bundle(name, build, chip, flash_size, fs=None, version='4.7.0', python=sys.executable):
-    boot=build/'bootloader.bin'
-    part=build/'partitions.bin'
-    app=build/'firmware.bin'
-    check_binary(boot,'bootloader')
-    check_binary(part,'partitions')
-    check_binary(app,'application',3*1024*1024 if name=='station' else None)
-    if app.read_bytes()[0] != 0xe9 or boot.read_bytes()[0] != 0xe9:
-        raise SystemExit('Invalid ESP application or bootloader magic byte')
-    if part.read_bytes()[:2] != b'\xaa\x50':
-        raise SystemExit('Invalid partition table signature')
-    args=[python,'-m','esptool','--chip',chip,'merge_bin','--flash_mode','dio',
-          '--flash_freq','40m','--flash_size',flash_size]
-    output=DIST/'firmware'
-    output.mkdir(parents=True,exist_ok=True)
-    merged=output/f'{name}-factory.bin'
-    parts=[(0,boot),(0x8000,part),(0x10000,app)]
-    if fs:
-        check_binary(fs,'LittleFS image',0x4F0000)
-        parts.append((0x310000,fs))
-    command=args+['-o',merged]
-    for offset,filename in parts:
-        command.extend([hex(offset),filename])
-    execute(command)
-    target_bytes=8*1024*1024 if name=='station' else 4*1024*1024
-    if merged.stat().st_size>target_bytes:
-        raise SystemExit('Merged firmware is larger than the target flash')
-    def publish(source,suffix):
-        raw=source.read_bytes()
-        digest=hashlib.sha256(raw).hexdigest()[:12]
-        dest=output/f'{name}-{suffix}-{digest}.bin'
-        dest.write_bytes(raw)
-        print(f'{dest.name}: {len(raw):,} bytes; SHA-256 {hashlib.sha256(raw).hexdigest()}')
-        return 'firmware/'+dest.name
-    factory=publish(merged,'factory')
-    update=publish(app,'update')
-    merged.unlink()
-    for mode,source,offset in [('factory',factory,0),('update',update,0x10000)]:
-        manifest={
-            'name':f'E-Paper Weather {"Station" if name=="station" else "Sensor Node"}',
-            'version':version,
-            'new_install_prompt_erase':mode=='factory',
-            'builds':[{'chipFamily':'ESP32-S3' if name=='station' else 'ESP32-C3',
-                       'improv':False,
-                       'parts':[{'path':source,'offset':offset}]}]
-        }
-        path=DIST/f'manifest-{name}-{mode}.json'
-        path.write_text(json.dumps(manifest,indent=2)+'\n')
-        assert (DIST/source).is_file()
-        print(f'Validated {path.name}')
+def bundle(device: str, build: pathlib.Path, chip_family: str) -> None:
+    bootloader = build / "bootloader.bin"
+    partitions = build / "partitions.bin"
+    application = build / "firmware.bin"
+
+    check_binary(bootloader, f"{device} bootloader")
+    check_binary(partitions, f"{device} partition table")
+    check_binary(
+        application,
+        f"{device} application",
+        3 * 1024 * 1024 if device == "station" else None,
+    )
+
+    if bootloader.read_bytes()[0] != 0xE9 or application.read_bytes()[0] != 0xE9:
+        raise SystemExit(f"Invalid {device} ESP application or bootloader magic byte")
+    if partitions.read_bytes()[:2] != b"\xaa\x50":
+        raise SystemExit(f"Invalid {device} partition table signature")
+
+    boot_path = publish(bootloader, device, "bootloader")
+    partition_path = publish(partitions, device, "partitions")
+    app_path = publish(application, device, "application")
+
+    manifest = {
+        "name": (
+            "E-Paper Weather Station"
+            if device == "station"
+            else "E-Paper Weather Sensor Node"
+        ),
+        "version": VERSION,
+        # The ESP Web Tools dialog owns the one erase checkbox. Keeping it
+        # unchecked preserves NVS and LittleFS; selecting it performs a clean
+        # install before writing the exact same boot components below.
+        "new_install_prompt_erase": True,
+        "new_install_improv_wait_time": 0,
+        "builds": [
+            {
+                "chipFamily": chip_family,
+                "improv": False,
+                "parts": [
+                    {"path": boot_path, "offset": 0x0000},
+                    {"path": partition_path, "offset": 0x8000},
+                    {"path": app_path, "offset": 0x10000},
+                ],
+            }
+        ],
+    }
+    path = DIST / f"manifest-{device}.json"
+    path.write_text(json.dumps(manifest, indent=2) + "\n")
+    print(f"Validated {path.name}")
 
 
-def main():
-    parser=argparse.ArgumentParser()
-    parser.add_argument('--python',default=sys.executable)
-    args=parser.parse_args()
-    if DIST.exists():shutil.rmtree(DIST)
-    shutil.copytree(WEB,DIST)
-    bundle('station',STATION,'esp32s3','8MB',
-           fs=STATION/'littlefs.bin',python=args.python)
-    bundle('node',NODE,'esp32c3','4MB',python=args.python)
-    for file in DIST.rglob('*'):
-        if file.is_file() and file.stat().st_size>25*1024*1024:
-            raise SystemExit(f'Static website asset too large: {file}')
-    for manifest in DIST.glob('manifest-*.json'):
-        document=json.loads(manifest.read_text())
-        for build in document['builds']:
-            for item in build['parts']:
-                if not (DIST/item['path']).exists():
-                    raise SystemExit(f'Manifest points to missing file: {item["path"]}')
+def main() -> None:
+    # Retain this option for compatibility with the Cloudflare build command.
+    parser = argparse.ArgumentParser()
+    parser.add_argument("--python", default=sys.executable)
+    parser.parse_args()
 
-if __name__=='__main__':main()
+    if DIST.exists():
+        shutil.rmtree(DIST)
+    shutil.copytree(WEB, DIST)
+
+    bundle("station", STATION, "ESP32-S3")
+    bundle("node", NODE, "ESP32-C3")
+
+    for file in DIST.rglob("*"):
+        if file.is_file() and file.stat().st_size > 25 * 1024 * 1024:
+            raise SystemExit(f"Static website asset too large: {file}")
+
+    for manifest_path in DIST.glob("manifest-*.json"):
+        document = json.loads(manifest_path.read_text())
+        for build in document["builds"]:
+            for item in build["parts"]:
+                if not (DIST / item["path"]).exists():
+                    raise SystemExit(
+                        f"Manifest points to missing file: {item['path']}"
+                    )
+
+
+if __name__ == "__main__":
+    main()

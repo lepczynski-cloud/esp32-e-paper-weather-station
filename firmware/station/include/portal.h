@@ -18,7 +18,7 @@ void begin();
 void loop();
 void onStationConnected();
 void onStationDisconnected();
-void enableWindow();
+void confirmPhysicalUnlock();
 void enableFallback(bool showScreen);
 void stopWindow();
 bool active();
