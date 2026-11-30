@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Offline project and generated-asset checks for release 4.8."""
+"""Offline project and generated-asset checks for release 4.9."""
 from __future__ import annotations
 
 import json
@@ -8,7 +8,7 @@ import struct
 import sys
 
 ROOT = pathlib.Path(__file__).resolve().parents[1]
-VERSION = "4.8.0"
+VERSION = "4.9.0"
 
 
 def require(text: str, fragment: str, message: str) -> None:
@@ -46,7 +46,12 @@ def check() -> None:
     require(node, "pollSerial(Serial0", "UART0 provisioning fallback is missing")
     require(node, "Serial.setRxBufferSize(4096)", "Native USB RX buffer is too small")
     require(node, "Serial0.setRxBufferSize(4096)", "UART0 RX buffer is too small")
-    require(node, "WiFi.reconnect()", "Sensor node reconnect logic is missing")
+    require(node, "stopNetworkServices()", "Sensor node service reset is missing")
+    require(node, "server.stop()", "HTTP server must stop after Wi-Fi loss")
+    require(node, "WiFi.disconnect(false, false)",
+            "Sensor node must rebuild the Wi-Fi connection")
+    require(node, "latestCycleOk", "Last-good DHT sample retention is missing")
+    require(node, "consecutiveFailures", "DHT failure diagnostics are missing")
     assert 'server.on("/api/config"' not in node
 
     station = (ROOT / "firmware/station/src/main.cpp").read_text()
@@ -77,6 +82,9 @@ def check() -> None:
     require(ui, "renderInfo(", "Station information screen is absent")
     require(ui, "drawQr(", "E-paper QR codes are absent")
     require(ui, "WEB request -> MENU+EXIT 3s", "Two-step physical instruction is absent")
+    assert "!reading.fresh" not in ui, (
+        "E-paper must display a bounded last-good remote reading"
+    )
     assert "GH CACHE" not in ui and "LIVE" not in ui
 
     portal = (ROOT / "firmware/station/src/portal.cpp").read_text()
@@ -92,6 +100,9 @@ def check() -> None:
     require(portal, "startServer()", "Always-available LAN server is missing")
     require(portal, "enableFallback", "Fallback hotspot support is missing")
     require(portal, "guardedWrite(true)", "Sensitive config guard is missing")
+    assert "reading.valid && reading.fresh" not in portal, (
+        "Dashboard must display a bounded last-good remote reading"
+    )
     assert "Portal filesystem unavailable" not in portal
     root_route = portal.split('server.on("/", HTTP_GET', 1)[1].split(
         'server.on("/api/status"', 1
@@ -113,6 +124,11 @@ def check() -> None:
     require(client, "mbedtls_md_hmac", "Station HMAC request signing is missing")
     require(client, "MDNS.queryHost", "Node .local resolution is missing")
     require(client, "appendSensor", "Configured missing sensors must remain visible")
+    require(client, "lastKnownAddresses", "Runtime node IP fallback is missing")
+    require(client, '"last-good"', "Last-good node state is missing")
+    assert '|| !(entry["fresh"] | false)' not in client, (
+        "A transient DHT failure must not discard a bounded last-good sample"
+    )
     require(client, "setServiceCallback",
             "Node retries must service the local UI between blocking operations")
     assert "setAuthorization" not in client, "HTTP Basic Auth must not be used for nodes"
@@ -133,6 +149,7 @@ def check() -> None:
     require(portal_html, "weatherIconSvg", "Graphical web weather icons are missing")
     require(portal_html, "reading-humidity", "Temperature/humidity separation is missing")
     require(portal_html, "Network requirement:", "Station node-LAN requirement is missing")
+    require(portal_html, "LAST GOOD READING", "Last-good sensor status is missing")
 
     public_setup = (ROOT / "web/node-setup.js").read_text()
     require(public_setup, "downloadProfile", "Pairing profile download is missing")

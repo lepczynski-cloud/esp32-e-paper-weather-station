@@ -194,9 +194,9 @@ const char* weatherKindName(const WeatherKind kind) {
 void addReading(JsonObject object, const String& name,
                 const SensorReading& reading) {
   object["name"] = name;
-  object["valid"] = reading.valid && reading.fresh &&
-                    isfinite(reading.temperatureC) &&
+  object["valid"] = reading.valid && isfinite(reading.temperatureC) &&
                     isfinite(reading.humidityPercent);
+  object["fresh"] = reading.fresh;
   if (object["valid"].as<bool>()) {
     object["temperatureC"] = reading.temperatureC;
     object["humidityPercent"] = reading.humidityPercent;

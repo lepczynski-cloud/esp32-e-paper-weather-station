@@ -5,7 +5,7 @@
 
 [hidden]{display:none!important}
 
-/* v4.8: clearer LAN requirements and improved mobile station dashboard. */
+/* v4.9: clearer LAN requirements and improved mobile station dashboard. */
 .parts-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:22px;margin-top:28px}
 .parts-grid pre{white-space:pre-wrap;overflow-wrap:anywhere;background:#091b22;border:1px solid #24484b;border-radius:12px;color:#b6efde;padding:18px;font:13px/1.65 ui-monospace,monospace}
 .parts-grid article{min-width:0}
@@ -31,5 +31,5 @@
 @media(max-width:880px){.parts-grid,.setup-grid{grid-template-columns:1fr}}
 @media(max-width:600px){.setup-fields{grid-template-columns:1fr}.setup-panel,.setup-steps{padding:20px}}
 
-/* v4.8 */
+/* v4.9 */
 .network-requirement{margin:0 0 22px;border-color:#d4bd72;background:#d4bd720b}.network-requirement .info-dot{border-color:#e8c972;color:#e8c972}.network-requirement strong{color:#f2dda0}

@@ -18,6 +18,9 @@ uint8_t readingCount = 0;
 namespace {
 constexpr char kReadingsPath[] = "/api/v1/readings";
 ServiceCallback serviceCallback = nullptr;
+IPAddress lastKnownAddresses[AppConfig::kMaxNodes];
+String lastKnownAddressKeys[AppConfig::kMaxNodes];
+bool lastKnownAddressValid[AppConfig::kMaxNodes] = {};
 
 void serviceUi() {
   if (serviceCallback != nullptr) serviceCallback();
@@ -110,22 +113,59 @@ bool signRequest(const String& secret, const String& nodeId,
   return true;
 }
 
-bool resolveHost(const String& host, IPAddress& address) {
+String addressCacheKey(const NodeConfig& node) {
+  return node.id + "@" + node.host;
+}
+
+void rememberAddress(const NodeConfig& node, const uint8_t nodeIndex,
+                     const IPAddress& address) {
+  if (nodeIndex >= AppConfig::kMaxNodes) return;
+  lastKnownAddressKeys[nodeIndex] = addressCacheKey(node);
+  lastKnownAddresses[nodeIndex] = address;
+  lastKnownAddressValid[nodeIndex] = true;
+}
+
+bool resolveHost(const NodeConfig& node, const uint8_t nodeIndex,
+                 IPAddress& address, const bool allowCachedAddress) {
   const IPAddress zero(0, 0, 0, 0);
-  if (address.fromString(host)) return true;
-  String lookup = host;
+  if (address.fromString(node.host)) {
+    rememberAddress(node, nodeIndex, address);
+    return true;
+  }
+
+  // Once a node has answered successfully, use its last known IP first. This
+  // avoids making every periodic reading depend on multicast DNS. If the DHCP
+  // lease changes and the HTTP request fails, the retry path performs a fresh
+  // mDNS/DNS lookup and updates this cache.
+  if (allowCachedAddress && nodeIndex < AppConfig::kMaxNodes &&
+      lastKnownAddressValid[nodeIndex] &&
+      lastKnownAddressKeys[nodeIndex] == addressCacheKey(node)) {
+    address = lastKnownAddresses[nodeIndex];
+    return true;
+  }
+
+  String lookup = node.host;
   if (lookup.endsWith(".local")) {
     lookup.remove(lookup.length() - 6);
     address = MDNS.queryHost(lookup.c_str(), 2500);
-    if (address != zero) return true;
+    if (address != zero) {
+      rememberAddress(node, nodeIndex, address);
+      return true;
+    }
   }
-  return WiFi.hostByName(host.c_str(), address) == 1 && address != zero;
+
+  if (WiFi.hostByName(node.host.c_str(), address) == 1 && address != zero) {
+    rememberAddress(node, nodeIndex, address);
+    return true;
+  }
+
+  return false;
 }
 
 SensorReading parseReading(JsonVariantConst entry, uint32_t& ageSeconds) {
   SensorReading result = SensorData::invalidReading();
   ageSeconds = entry["age_s"] | 0U;
-  if (!(entry["valid"] | false) || !(entry["fresh"] | false)) return result;
+  if (!(entry["valid"] | false)) return result;
   const float temperature = entry["temperature_c"] | NAN;
   const float humidity = entry["humidity_percent"] | NAN;
   if (!isfinite(temperature) || !isfinite(humidity) || humidity < 0 ||
@@ -138,7 +178,10 @@ SensorReading parseReading(JsonVariantConst entry, uint32_t& ageSeconds) {
   const time_t now = time(nullptr);
   result.updatedAtEpoch = now > 1000000000 ? now - ageSeconds : 0;
   result.valid = true;
-  result.fresh = true;
+  // A node may preserve the last valid DHT11 sample when a later sampling
+  // cycle fails. Keep showing that bounded, timestamped value instead of
+  // turning the sensor blank after one transient DHT error.
+  result.fresh = entry["fresh"].isNull() ? true : entry["fresh"].as<bool>();
   return result;
 }
 
@@ -151,7 +194,7 @@ struct FetchResult {
   int rssi = 0;
 };
 
-FetchResult fetch(const NodeConfig& node) {
+FetchResult fetch(const NodeConfig& node, const uint8_t nodeIndex) {
   FetchResult result;
   if (node.id.isEmpty() || node.host.isEmpty() || node.secret.length() != 64) {
     result.state = "pairing-required";
@@ -160,7 +203,7 @@ FetchResult fetch(const NodeConfig& node) {
 
   serviceUi();
   IPAddress address;
-  if (!resolveHost(node.host, address)) {
+  if (!resolveHost(node, nodeIndex, address, true)) {
     result.state = "name-not-resolved";
     return result;
   }
@@ -201,18 +244,30 @@ FetchResult fetch(const NodeConfig& node) {
         result.outside = parseReading(json["outside"], result.outsideAge);
         result.rssi = json["rssi_dbm"] | 0;
         if (result.inside.valid && result.outside.valid) {
-          result.state = "ok";
+          result.state = result.inside.fresh && result.outside.fresh
+                             ? "ok"
+                             : "last-good";
         } else if (result.inside.valid || result.outside.valid) {
           result.state = "partial";
         } else {
           result.state = "sensors-unavailable";
         }
+        rememberAddress(node, nodeIndex, address);
         return result;
       }
     } else {
       if (status == HTTP_CODE_UNAUTHORIZED || status == HTTP_CODE_FORBIDDEN) {
         result.state = "authentication-failed";
         http.end();
+        if (attempt < AppConfig::kNodeHttpAttempts) {
+          IPAddress refreshed;
+          if (resolveHost(node, nodeIndex, refreshed, false) &&
+              refreshed != address) {
+            address = refreshed;
+            cooperativeDelay(150);
+            continue;
+          }
+        }
         return result;
       }
       result.state = status < 0 ? "network-unreachable"
@@ -223,7 +278,14 @@ FetchResult fetch(const NodeConfig& node) {
     Serial.printf("Sensor node %s (%s): attempt %u/%u failed: %s\n",
                   node.name.c_str(), node.host.c_str(), attempt,
                   AppConfig::kNodeHttpAttempts, result.state.c_str());
-    if (attempt < AppConfig::kNodeHttpAttempts) cooperativeDelay(250);
+    if (attempt < AppConfig::kNodeHttpAttempts) {
+      // A DHCP lease or mDNS announcement can change while the station runs.
+      // Try a fresh resolution before the next HTTP attempt, but retain the
+      // last known address as a fallback for transient multicast failures.
+      IPAddress refreshed;
+      if (resolveHost(node, nodeIndex, refreshed, false)) address = refreshed;
+      cooperativeDelay(350);
+    }
   }
   return result;
 }
@@ -255,16 +317,22 @@ void refresh() {
     appendSensor(node.name, node.outsideLabel, "waiting");
 
     serviceUi();
-    const FetchResult fetched = fetch(node);
+    const FetchResult fetched = fetch(node, i);
     serviceUi();
     for (uint8_t offset = 0; offset < 2; ++offset) {
-      readings[start + offset].state = fetched.state;
       readings[start + offset].rssiDbm = fetched.rssi;
     }
     readings[start].reading = fetched.inside;
     readings[start].ageSeconds = fetched.insideAge;
+    readings[start].state = fetched.inside.valid
+                                ? (fetched.inside.fresh ? "ok" : "last-good")
+                                : fetched.state;
     readings[start + 1].reading = fetched.outside;
     readings[start + 1].ageSeconds = fetched.outsideAge;
+    readings[start + 1].state =
+        fetched.outside.valid
+            ? (fetched.outside.fresh ? "ok" : "last-good")
+            : fetched.state;
   }
 }
 }  // namespace NodeClient

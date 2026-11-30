@@ -14,7 +14,7 @@
 #include <math.h>
 
 namespace {
-constexpr char kFirmwareVersion[] = "4.8.0";
+constexpr char kFirmwareVersion[] = "4.9.0";
 constexpr char kSerialProtocol[] = "epaper-weather-node-usb-v1";
 constexpr int kInsidePin = 4;
 constexpr int kOutsidePin = 5;
@@ -47,13 +47,18 @@ struct Sample {
   float humidity = NAN;
   uint32_t atMs = 0;
   bool valid = false;
-  bool fresh = false;
+  // Indicates whether the latest completed sampling cycle refreshed this
+  // sensor. A failed cycle never discards the last plausible measurement.
+  bool latestCycleOk = false;
+  uint16_t consecutiveFailures = 0;
 };
 
 struct SamplingCycle {
   bool active = false;
   uint8_t attempt = 0;
   uint32_t nextAttemptAt = 0;
+  bool insideOk = false;
+  bool outsideOk = false;
 } sampling;
 
 Sample inside;
@@ -63,7 +68,10 @@ DHT dhtOutside(kOutsidePin, DHT11);
 WebServer server(80);
 bool serverStarted = false;
 bool mdnsStarted = false;
+bool wasConnected = false;
 uint32_t lastWifiAttempt = 0;
+uint32_t wifiDisconnectCount = 0;
+uint32_t wifiReconnectCount = 0;
 uint32_t nextSampleAt = 0;
 uint32_t sampleId = 0;
 uint32_t restartAt = 0;
@@ -213,9 +221,17 @@ void addStatusFields(JsonDocument& response) {
   response["sampling"] = sampling.active;
   response["secretFingerprint"] = secretFingerprint();
   response["insideValid"] = inside.valid;
-  response["insideFresh"] = inside.fresh;
+  response["insideFresh"] = inside.latestCycleOk;
+  response["insideAgeSeconds"] =
+      inside.valid ? (millis() - inside.atMs) / 1000UL : 0;
+  response["insideFailures"] = inside.consecutiveFailures;
   response["outsideValid"] = outside.valid;
-  response["outsideFresh"] = outside.fresh;
+  response["outsideFresh"] = outside.latestCycleOk;
+  response["outsideAgeSeconds"] =
+      outside.valid ? (millis() - outside.atMs) / 1000UL : 0;
+  response["outsideFailures"] = outside.consecutiveFailures;
+  response["wifiDisconnects"] = wifiDisconnectCount;
+  response["wifiReconnects"] = wifiReconnectCount;
 }
 
 void serialResponse(Stream& port, const bool ok, const char* message,
@@ -477,15 +493,15 @@ bool plausible(const float temperature, const float humidity) {
          temperature <= 80 && humidity >= 0 && humidity <= 100;
 }
 
-void attempt(DHT& dht, Sample& reading) {
+bool attempt(DHT& dht, Sample& reading) {
   const float humidity = dht.readHumidity();
   const float temperature = dht.readTemperature();
-  if (!plausible(temperature, humidity)) return;
+  if (!plausible(temperature, humidity)) return false;
   reading.temperature = temperature;
   reading.humidity = humidity;
   reading.atMs = millis();
   reading.valid = true;
-  reading.fresh = true;
+  return true;
 }
 
 void startSampling() {
@@ -493,18 +509,36 @@ void startSampling() {
   sampling.active = true;
   sampling.attempt = 0;
   sampling.nextAttemptAt = millis();
-  inside.fresh = false;
-  outside.fresh = false;
+  sampling.insideOk = false;
+  sampling.outsideOk = false;
 }
 
 void finishSampling() {
   sampling.active = false;
+  inside.latestCycleOk = sampling.insideOk;
+  outside.latestCycleOk = sampling.outsideOk;
+  if (sampling.insideOk) {
+    inside.consecutiveFailures = 0;
+  } else if (inside.consecutiveFailures < 0xFFFFU) {
+    ++inside.consecutiveFailures;
+  }
+  if (sampling.outsideOk) {
+    outside.consecutiveFailures = 0;
+  } else if (outside.consecutiveFailures < 0xFFFFU) {
+    ++outside.consecutiveFailures;
+  }
   ++sampleId;
   nextSampleAt = millis() + uint32_t(config.sampleSeconds) * 1000UL;
-  Serial.printf("Sensor sample %lu: GPIO4=%s GPIO5=%s\n",
-                static_cast<unsigned long>(sampleId),
-                inside.fresh ? "OK" : "unavailable",
-                outside.fresh ? "OK" : "unavailable");
+  Serial.printf(
+      "Sensor sample %lu: GPIO4=%s age=%lus failures=%u; "
+      "GPIO5=%s age=%lus failures=%u\n",
+      static_cast<unsigned long>(sampleId),
+      sampling.insideOk ? "OK" : (inside.valid ? "LAST-GOOD" : "NO-DATA"),
+      static_cast<unsigned long>(inside.valid ? (millis() - inside.atMs) / 1000UL : 0),
+      inside.consecutiveFailures,
+      sampling.outsideOk ? "OK" : (outside.valid ? "LAST-GOOD" : "NO-DATA"),
+      static_cast<unsigned long>(outside.valid ? (millis() - outside.atMs) / 1000UL : 0),
+      outside.consecutiveFailures);
 }
 
 void serviceSampling() {
@@ -514,9 +548,10 @@ void serviceSampling() {
   if (!sampling.active || (int32_t)(now - sampling.nextAttemptAt) < 0) return;
 
   ++sampling.attempt;
-  if (!inside.fresh) attempt(dhtInside, inside);
-  if (!outside.fresh) attempt(dhtOutside, outside);
-  if ((inside.fresh && outside.fresh) || sampling.attempt >= kDhtAttempts) {
+  if (!sampling.insideOk && attempt(dhtInside, inside)) sampling.insideOk = true;
+  if (!sampling.outsideOk && attempt(dhtOutside, outside)) sampling.outsideOk = true;
+  if ((sampling.insideOk && sampling.outsideOk) ||
+      sampling.attempt >= kDhtAttempts) {
     finishSampling();
   } else {
     sampling.nextAttemptAt = now + kDhtRetryMs;
@@ -524,9 +559,13 @@ void serviceSampling() {
 }
 
 void addSensor(JsonObject object, const Sample& sample) {
+  const uint32_t ageSeconds =
+      sample.valid ? (millis() - sample.atMs) / 1000UL : 0;
   object["valid"] = sample.valid;
-  object["fresh"] = sample.fresh;
-  object["age_s"] = sample.valid ? (millis() - sample.atMs) / 1000UL : 0;
+  object["fresh"] = sample.valid && sample.latestCycleOk;
+  object["last_attempt_ok"] = sample.latestCycleOk;
+  object["consecutive_failures"] = sample.consecutiveFailures;
+  object["age_s"] = ageSeconds;
   if (sample.valid) {
     object["temperature_c"] = sample.temperature;
     object["humidity_percent"] = sample.humidity;
@@ -545,6 +584,8 @@ void handleReadings() {
   json["sampling"] = sampling.active;
   json["uptime_s"] = millis() / 1000UL;
   json["rssi_dbm"] = WiFi.RSSI();
+  json["wifi_disconnects"] = wifiDisconnectCount;
+  json["wifi_reconnects"] = wifiReconnectCount;
   addSensor(json["inside"].to<JsonObject>(), inside);
   addSensor(json["outside"].to<JsonObject>(), outside);
   sendJson(json);
@@ -564,6 +605,8 @@ void handleHealth() {
   json["uptime_s"] = millis() / 1000UL;
   json["rssi_dbm"] = WiFi.RSSI();
   json["sample_id"] = sampleId;
+  json["wifi_disconnects"] = wifiDisconnectCount;
+  json["wifi_reconnects"] = wifiReconnectCount;
   sendJson(json);
 }
 
@@ -573,12 +616,18 @@ void stopMdns() {
   mdnsStarted = false;
 }
 
+void stopNetworkServices() {
+  stopMdns();
+  if (serverStarted) {
+    server.stop();
+    serverStarted = false;
+  }
+}
+
 void startNetworkServices() {
   if (WiFi.status() != WL_CONNECTED) return;
   WiFi.setSleep(true);
   if (!serverStarted) {
-    const char* headers[] = {"X-Node-Id", "X-Nonce", "X-Signature"};
-    server.collectHeaders(headers, 3);
     server.begin();
     serverStarted = true;
   }
@@ -609,6 +658,8 @@ void startWiFi() {
         "Not configured. Connect USB and use the project website > Sensor Node Setup.");
     return;
   }
+  stopNetworkServices();
+  WiFi.persistent(false);
   WiFi.setHostname(hostname().c_str());
   WiFi.mode(WIFI_STA);
   WiFi.setAutoReconnect(false);
@@ -617,7 +668,9 @@ void startWiFi() {
     Serial.println("Static IPv4 configuration failed");
     return;
   }
+  WiFi.disconnect(false, false);
   WiFi.begin(config.ssid.c_str(), config.wifiPassword.c_str());
+  lastWifiAttempt = millis();
   Serial.printf("Joining Wi-Fi using %s; hostname %s.local\n",
                 config.useStatic ? "static IPv4" : "DHCP",
                 hostname().c_str());
@@ -639,6 +692,8 @@ void setup() {
   nextSampleAt = millis() + kStartupSampleDelayMs;
   nextSerialReadyAt = millis() + 400;
 
+  const char* headers[] = {"X-Node-Id", "X-Nonce", "X-Signature"};
+  server.collectHeaders(headers, 3);
   server.on("/api/v1/readings", HTTP_GET, handleReadings);
   server.on("/api/v1/health", HTTP_GET, handleHealth);
   server.onNotFound([]() {
@@ -659,13 +714,38 @@ void loop() {
   }
 
   if (config.configured) {
-    if (WiFi.status() == WL_CONNECTED) {
-      startNetworkServices();
+    const bool connected = WiFi.status() == WL_CONNECTED;
+    if (connected) {
+      if (!wasConnected) {
+        wasConnected = true;
+        ++wifiReconnectCount;
+        // WebServer sockets and mDNS must be recreated after every Wi-Fi
+        // reconnect. Keeping the old serverStarted flag caused the node to
+        // answer only until the first transient disconnect.
+        stopNetworkServices();
+        startNetworkServices();
+        // Produce a fresh sample shortly after network recovery without
+        // discarding the last valid measurement in the meantime.
+        const uint32_t soon = millis() + 500UL;
+        if ((int32_t)(nextSampleAt - soon) > 0) nextSampleAt = soon;
+        Serial.printf("Wi-Fi connected: %s, IP %s\n", config.ssid.c_str(),
+                      WiFi.localIP().toString().c_str());
+      } else {
+        startNetworkServices();
+      }
       if (serverStarted) server.handleClient();
-    } else if (millis() - lastWifiAttempt >= kReconnectMs) {
-      lastWifiAttempt = millis();
-      stopMdns();
-      WiFi.reconnect();
+    } else {
+      if (wasConnected) {
+        wasConnected = false;
+        ++wifiDisconnectCount;
+        stopNetworkServices();
+        Serial.printf("Wi-Fi disconnected; disconnect count %lu\n",
+                      static_cast<unsigned long>(wifiDisconnectCount));
+      }
+      if (millis() - lastWifiAttempt >= kReconnectMs) {
+        Serial.println("Retrying Wi-Fi connection and rebuilding services");
+        startWiFi();
+      }
     }
   }
   delay(3);

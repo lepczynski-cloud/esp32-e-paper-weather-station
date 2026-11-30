@@ -294,7 +294,7 @@ void printMissingReading(const int16_t x, const int16_t baseline) {
 
 void printSensorValue(const int16_t x, const int16_t baseline,
                       const SensorReading& reading) {
-  if (!reading.valid || !reading.fresh || !isfinite(reading.temperatureC) ||
+  if (!reading.valid || !isfinite(reading.temperatureC) ||
       !isfinite(reading.humidityPercent)) {
     printMissingReading(x, baseline);
     return;
