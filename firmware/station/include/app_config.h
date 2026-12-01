@@ -15,9 +15,14 @@ constexpr uint32_t kWifiRetryIntervalMs = 30000;
 constexpr uint32_t kTimeSyncTimeoutMs = 8000;
 constexpr uint16_t kHttpTimeoutMs = 12000;
 constexpr uint8_t kHttpAttempts = 2;
-constexpr uint16_t kNodeConnectTimeoutMs = 2500;
-constexpr uint16_t kNodeHttpTimeoutMs = 4500;
-constexpr uint8_t kNodeHttpAttempts = 2;
+constexpr uint16_t kNodeConnectTimeoutMs = 4000;
+// An on-demand DHT11 cycle can include four attempts separated by 2.2 s.
+// Keep the HTTP response timeout safely above that worst-case sensor time.
+constexpr uint16_t kNodeHttpTimeoutMs = 18000;
+constexpr uint8_t kNodeHttpAttempts = 3;
+constexpr uint16_t kNodeRetryDelayMs = 1000;
+constexpr uint8_t kNodeNoDataRetries = 1;
+constexpr uint16_t kNodeNoDataRetryDelayMs = 3000;
 constexpr uint32_t kNodeFreshMaxAgeSeconds = 2UL * 60UL * 60UL;
 constexpr uint32_t kConfigWindowMs = 10UL * 60UL * 1000UL;
 constexpr uint8_t kMaxNodes = 8;

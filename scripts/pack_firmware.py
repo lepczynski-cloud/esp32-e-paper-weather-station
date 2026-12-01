@@ -25,7 +25,7 @@ WEB = ROOT / "web"
 DIST = ROOT / "dist"
 STATION = ROOT / "firmware/station/.pio/build/crowpanel_579"
 NODE = ROOT / "firmware/sensor-node/.pio/build/esp32c3_supermini"
-VERSION = "4.9.0"
+VERSION = "4.10.0"
 
 
 def check_binary(path: pathlib.Path, kind: str, max_size: int | None = None) -> None:

@@ -44,9 +44,6 @@ function validate() {
     throw Error('Wi-Fi password must be 8-63 characters');
   }
   if (!/^[a-f0-9]{64}$/i.test(data.secret)) throw Error('Node secret is invalid');
-  if (Number(data.sampleSeconds) < 15 || Number(data.sampleSeconds) > 3600) {
-    throw Error('Sample interval must be 15-3600 seconds');
-  }
   if (useStatic) {
     for (const field of ['ip', 'gateway', 'subnet', 'dns']) parseIpv4(data[field]);
     const ip = parseIpv4(data.ip), gateway = parseIpv4(data.gateway), mask = parseIpv4(data.subnet);
@@ -69,7 +66,6 @@ function validate() {
     insideName: data.insideName,
     outsideName: data.outsideName,
     secret: data.secret,
-    sampleSeconds: Number(data.sampleSeconds),
     useStatic,
     ip: useStatic ? data.ip : '',
     gateway: useStatic ? data.gateway : '',
@@ -132,7 +128,7 @@ function profileFrom(config, response) {
     schema: 2,
     type: 'epaper-weather-node',
     createdAt: new Date().toISOString(),
-    firmware: response.firmware || '4.9.0',
+    firmware: response.firmware || '4.10.0',
     id: response.nodeId,
     name: config.nodeName,
     host: response.hostname,
@@ -383,7 +379,9 @@ async function verifyNode() {
     await verifyPairingDraft(response, current);
     rememberProfile(profileFrom(current, response));
   }
-  const sensor = `${response.insideFresh ? 'sensor 1 OK' : 'sensor 1 waiting/unavailable'}, ${response.outsideFresh ? 'sensor 2 OK' : 'sensor 2 waiting/unavailable'}`;
+  const firstSensor = response.insideFresh ? 'sensor 1 OK' : (response.insideValid ? 'sensor 1 last-good' : 'sensor 1 unavailable');
+  const secondSensor = response.outsideFresh ? 'sensor 2 OK' : (response.outsideValid ? 'sensor 2 last-good' : 'sensor 2 unavailable');
+  const sensor = `${firstSensor}, ${secondSensor}`;
   const profileHint = lastProfile ? ' The pairing profile can be downloaded with the manual button.' : '';
   const networkHint = response.wifiConnected
     ? ` Joined <strong>${escapeHtml(response.ssid || 'the configured Wi-Fi')}</strong>. Connect the weather station to this same LAN; client isolation must be disabled.`

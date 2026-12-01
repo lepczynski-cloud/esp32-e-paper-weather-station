@@ -1,7 +1,7 @@
 # Main station firmware
 
 PlatformIO project for the Elecrow CrowPanel ESP32-S3 5.79-inch black-and-white
-e-paper display, 792 x 272. Current version: **4.9.0**.
+e-paper display, 792 x 272. Current version: **4.10.0**.
 
 ## Build and upload
 
@@ -38,15 +38,25 @@ http://weather-station-xxxxxx.local/
 The fallback hotspot is used only for initial setup or when configured home
 Wi-Fi cannot be reached.
 
-## Remote node behaviour in 4.9
+## Remote sensor polling
 
-The station accepts a node measurement when it is valid and no older than two
-hours. A failed latest DHT11 cycle therefore does not immediately blank a recent
-last-good value. The dashboard identifies it as `LAST GOOD READING` and shows
-its age.
+The station controls how often remote sensors are requested. The default is 15
+minutes and can be changed in the local Settings page.
 
-Node hostnames are resolved with mDNS/DNS. The last successful IP is retained in
-RAM as a fallback for temporary multicast-resolution failures.
+For every due refresh, the station:
 
-Update the ESP32-C3 firmware as well, because 4.9 also restarts the node HTTP
-server and mDNS responder after Wi-Fi reconnects.
+1. resolves the node hostname or uses its last known IP,
+2. sends an HMAC-authenticated request,
+3. waits up to 18 seconds for the node to complete its DHT11 attempts,
+4. retries transient network errors up to three times,
+5. requests one additional sample when the node replies correctly but has no
+   valid data from either sensor.
+
+The ESP32-C3 node does not continuously poll its sensors. It performs the
+physical DHT11 read only when this station asks for data. Immediate duplicate
+requests use a short cache, matching the behaviour of the earlier stable node
+implementation.
+
+A valid last-good reading can remain visible for up to two hours. The dashboard
+shows its age, while the e-paper keeps the clean temperature and humidity
+layout.

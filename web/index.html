@@ -760,7 +760,6 @@ GPIO5 &boxh; DATA on DHT11 #2</pre>
         <label>Sensor #2 label<input maxlength="24" name="outsideName" required value="Outside"/></label>
         <label>2.4 GHz Wi-Fi SSID<input maxlength="32" name="ssid" required/></label>
         <label>Wi-Fi password<input autocomplete="new-password" maxlength="63" name="wifiPassword" required type="password"/></label>
-        <label>Sensor sample interval, seconds<input min="15" max="3600" name="sampleSeconds" required type="number" value="60"/></label>
         <label>Network mode<select name="networkMode"><option value="dhcp">DHCP + unique .local hostname (recommended)</option><option value="static">Advanced static IPv4</option></select></label>
         <label>Device secret<input autocomplete="off" maxlength="64" name="secret" readonly type="password"/></label>
        </div>
@@ -786,9 +785,9 @@ GPIO5 &boxh; DATA on DHT11 #2</pre>
        <li><strong>Install or update</strong> the common ESP32-C3 firmware. Leave <em>Erase device</em> unchecked to preserve an existing node configuration, or select it for a new board/full reset. The firmware contains no home Wi-Fi password and never creates a setup hotspot.</li>
        <li><strong>Configure by USB.</strong> Close any Serial Monitor first. The browser identifies the weather-node protocol without changing DTR/RTS, sends the values directly to the board, retries an authorised matching port if startup is delayed, and accepts success only after the node confirms the NVS write.</li>
        <li><strong>Import the downloaded profile</strong> in the weather station Settings tab. If the automatic download is blocked, use <em>Download pairing profile again</em>. The file contains the node ID, hostname, labels and a unique HMAC secret, but never the home Wi-Fi password.</li>
-       <li><strong>Verify.</strong> The USB status check reports whether configuration exists, the node joined the selected SSID, an IP was assigned and each DHT11 has produced a fresh sample. The station must be connected to the same LAN before it can read the node.</li>
+       <li><strong>Verify.</strong> The USB status check reports whether configuration exists, the node joined the selected SSID, an IP was assigned and performs one on-demand DHT11 verification sample. The station must be connected to the same LAN before it can read the node.</li>
       </ol>
-      <p>The node measures both DHT11 sensors in the background and serves the cached result immediately. Requests from the station are authenticated with HMAC-SHA256; the secret itself is not transmitted over Wi-Fi.</p>
+      <p>The node waits for the station. When the station requests data, the ESP32-C3 reads both DHT11 sensors, retries locally when needed and returns the result. A short cache prevents duplicate HTTP retries from repeating the same slow DHT transaction. Requests are authenticated with HMAC-SHA256; the secret itself is not transmitted over Wi-Fi.</p>
       <p>Use a trusted home or IoT network that allows local clients to communicate. A typical isolated guest network can block the station, phone and nodes from seeing one another.</p>
       <p class="subtle">Web Serial works only from a secure HTTPS page in desktop Chrome or Edge. USB provisioning and profile generation happen locally in your browser. Select the normal application serial port, not a port left in download mode.</p>
      </div>

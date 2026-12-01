@@ -1,18 +1,25 @@
 #!/usr/bin/env python3
-"""Offline project and generated-asset checks for release 4.9."""
+"""Offline project and generated-asset checks for release 4.10."""
 from __future__ import annotations
 
 import json
 import pathlib
+import re
 import struct
 import sys
 
 ROOT = pathlib.Path(__file__).resolve().parents[1]
-VERSION = "4.9.0"
+VERSION = "4.10.0"
 
 
 def require(text: str, fragment: str, message: str) -> None:
     assert fragment in text, message
+
+
+def integer_constant(text: str, name: str) -> int:
+    match = re.search(rf"{re.escape(name)}\s*=\s*(\d+)", text)
+    assert match, f"Missing integer constant {name}"
+    return int(match.group(1))
 
 
 def check() -> None:
@@ -36,7 +43,14 @@ def check() -> None:
     require(node, "WiFi.begin(", "DHCP/default station mode is missing")
     require(node, 'MDNS.addService("epaper-node"', "Node mDNS discovery is missing")
     require(node, "mbedtls_md_hmac", "Node HMAC authentication is missing")
-    require(node, "serviceSampling()", "Background sensor sampling is missing")
+    require(node, "ensureRecentSample()", "On-demand sensor sampling is missing")
+    require(node, "HTTP/USB request: taking a new DHT sample",
+            "Request-driven DHT sampling log is missing")
+    require(node, 'json["sampling_mode"] = "on-demand"',
+            "Node response does not identify on-demand sampling")
+    assert "serviceSampling()" not in node, (
+        "Sensor node must not poll DHT11 continuously in the main loop"
+    )
     require(node, 'command == "hello"', "USB handshake command is missing")
     require(node, 'command == "status"', "USB verification command is missing")
     require(node, '"ready"', "USB ready beacon is missing")
@@ -52,6 +66,21 @@ def check() -> None:
             "Sensor node must rebuild the Wi-Fi connection")
     require(node, "latestCycleOk", "Last-good DHT sample retention is missing")
     require(node, "consecutiveFailures", "DHT failure diagnostics are missing")
+    require(node, "kSuccessfulSampleCacheMs = 30000",
+            "Successful duplicate requests must use the fixed 30-second cache")
+    require(node, "kFailedSampleCacheMs", "Failed-sample retry cooldown is missing")
+    assert "sampleSeconds" not in node, (
+        "The station must be the only component controlling measurement timing"
+    )
+    handle_readings = node.split("void handleReadings()", 1)[1].split(
+        "void handleHealth()", 1
+    )[0]
+    require(handle_readings, "ensureRecentSample()",
+            "The HTTP readings endpoint must trigger the DHT sample")
+    node_loop = node.split("void loop()", 1)[1]
+    assert "takeSample()" not in node_loop and "readOne(" not in node_loop, (
+        "The node loop must wait for requests instead of polling DHT11"
+    )
     assert 'server.on("/api/config"' not in node
 
     station = (ROOT / "firmware/station/src/main.cpp").read_text()
@@ -132,6 +161,9 @@ def check() -> None:
     require(client, "setServiceCallback",
             "Node retries must service the local UI between blocking operations")
     assert "setAuthorization" not in client, "HTTP Basic Auth must not be used for nodes"
+    require(client, "WiFiClient client", "Node HTTP client must use an explicit connection")
+    require(client, "kNodeNoDataRetryDelayMs", "No-data retry is missing")
+    require(client, 'json["sample_duration_ms"]', "Node sample diagnostics are missing")
 
     portal_html = (ROOT / "firmware/station/assets/portal.html").read_text()
     for tab in ("dashboard", "settings", "gallery", "project"):
@@ -162,6 +194,9 @@ def check() -> None:
     require(public_setup, "writeSerialFrame", "Chunked USB writer is missing")
     require(public_setup, "const chunkSize = 64", "USB frames must be chunked")
     require(public_setup, "same local Wi-Fi/IoT network", "Same-LAN guidance is missing")
+    assert "sampleSeconds" not in public_setup, (
+        "The station, not the node setup form, must control the sensor schedule"
+    )
     assert "await port.setSignals" not in public_setup
 
     public_html = (ROOT / "web/index.html").read_text()
@@ -176,6 +211,11 @@ def check() -> None:
     assert "assets/gallery/cyber-hacker.webp" not in public_html
     require(public_html, "assets/gallery/vintage-mainframe.webp",
             "Replacement gallery preview and social image are missing")
+    require(public_html, "The node waits for the station",
+            "Request-driven node explanation is missing")
+    assert "sampleSeconds" not in public_html, (
+        "The node setup page must not expose a fake sampling interval"
+    )
 
     station_sources = "\n".join(
         path.read_text() for path in (ROOT / "firmware/station/src").glob("*.cpp")
@@ -194,6 +234,25 @@ def check() -> None:
     require(station_ini, "esp32-s3-devkitc-1", "Wrong station target")
     require(station_ini, "8MB", "Station flash size must be explicit")
     require(station_ini, "prebuild_assets.py", "Embedded asset prebuild is missing")
+    app_config = (ROOT / "firmware/station/include/app_config.h").read_text()
+    require(app_config, "kNodeHttpTimeoutMs = 18000",
+            "On-demand DHT response timeout is too short")
+    require(app_config, "kNodeHttpAttempts = 3",
+            "Node network retry count is too small")
+    require(app_config, "kNodeNoDataRetries = 1",
+            "No-data retry policy is missing")
+    node_timeout = integer_constant(app_config, "kNodeHttpTimeoutMs")
+    dht_attempts = integer_constant(node, "kDhtAttempts")
+    dht_retry = integer_constant(node, "kDhtRetryMs")
+    dht_startup = integer_constant(node, "kDhtStartupDelayMs")
+    failed_cache = integer_constant(node, "kFailedSampleCacheMs")
+    no_data_delay = integer_constant(app_config, "kNodeNoDataRetryDelayMs")
+    assert node_timeout > dht_startup + (dht_attempts - 1) * dht_retry + 2000, (
+        "Station timeout does not cover the slowest on-demand DHT cycle"
+    )
+    assert no_data_delay > failed_cache, (
+        "The station would retry before the node's failed-sample cooldown expires"
+    )
     require(node_ini, "esp32-c3-devkitm-1", "Wrong sensor-node target")
     require(node_ini, "ARDUINO_USB_CDC_ON_BOOT=1", "ESP32-C3 native USB CDC is missing")
     require(node_ini, "monitor_dtr = 0", "PlatformIO monitor must not assert DTR")

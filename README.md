@@ -9,7 +9,7 @@ dual-sensor nodes and an offline picture gallery.
 
 - Website and USB installers: <https://weather-station.lepczynski.it/>
 - Repository: <https://github.com/lepczynski-cloud/esp32-e-paper-weather-station>
-- Current version: **4.9.0**
+- Current version: **4.10.0**
 
 ## Main features
 
@@ -75,9 +75,9 @@ sensor node. The ESP Web Tools dialog includes an **Erase device** checkbox.
   nodes and user-added gallery images.
 - Select **Erase device** only for a clean installation or complete reset.
 
-Update both the station and all sensor nodes to **4.9.0**. The station-side fix
-accepts a recent last-good sample, while the node-side fix rebuilds its HTTP and
-mDNS services after every Wi-Fi reconnect.
+Update both the station and all sensor nodes to **4.10.0**. This release
+restores request-driven DHT11 measurements and increases the station timeout and
+retry budget for the slower on-demand response.
 
 ## First station setup
 
@@ -128,23 +128,33 @@ IPv4 remains available as an advanced option.
 
 The pairing profile contains a unique node secret but never the Wi-Fi password.
 
-## Remote reading reliability
+## Request-driven remote measurements
 
-Version 4.9 restores two behaviours that are important for unattended nodes:
+The ESP32-C3 nodes stay connected to the same local Wi-Fi as the station, but
+they do not read DHT11 sensors continuously. The station controls the actual
+measurement schedule through **Sensor refresh** in its local Settings page.
 
-- A short Wi-Fi interruption stops and recreates the node HTTP server and mDNS
-  responder after reconnection. The node no longer requires a reboot after a
-  transient disconnect.
-- A failed DHT11 cycle does not erase the last plausible measurement. The node
-  returns the last-good value together with its age. The station displays it for
-  up to two hours, then shows the missing-reading marker if no newer valid sample
-  arrives.
-- The station remembers the last resolved node IP in RAM and can use it when a
-  temporary mDNS query fails. HMAC authentication still verifies the device.
+When a refresh is due:
 
-The phone dashboard marks such a value as **LAST GOOD READING** and shows its
-age. The e-paper keeps the clean temperature/humidity layout without additional
-cache labels.
+1. the station sends one HMAC-authenticated request to each configured node,
+2. the node reads both DHT11 sensors on demand,
+3. each sensor gets up to four attempts with 2.2 seconds between attempts,
+4. the node returns the result and waits for the next request.
+
+The station waits up to 18 seconds for a response and retries transient network
+failures up to three times. If the node responds correctly but neither DHT11
+produces data, the station waits three seconds and requests one additional
+sample. A short node-side cache prevents immediate duplicate requests from
+repeating an already successful DHT transaction.
+
+This design restores the simple request/response model used by the earlier
+stable greenhouse implementation. It minimizes DHT activity and application
+traffic while keeping the ESP32-C3 reachable through Wi-Fi modem sleep.
+
+A failed new DHT11 attempt does not erase the last plausible value. The node
+returns its age, and the station accepts it for up to two hours. The dashboard
+shows `LAST GOOD READING`; the e-paper keeps the clean temperature/humidity
+layout.
 
 ## Troubleshooting a node
 
@@ -153,7 +163,7 @@ Open the ESP32-C3 Serial Monitor at 115200 baud. Normal output includes:
 ```text
 Wi-Fi connected: Home-IoT, IP 192.168.100.60
 Sensor node ready: Greenhouse, weather-node-xxxxxx.local, IP ...
-Sensor sample 12: GPIO4=OK ...; GPIO5=OK ...
+On-demand sample 12 complete: GPIO4=OK ...; GPIO5=OK ...
 ```
 
 After a temporary network loss, expect:

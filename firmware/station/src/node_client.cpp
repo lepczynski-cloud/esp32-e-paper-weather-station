@@ -5,6 +5,7 @@
 #include <ESPmDNS.h>
 #include <HTTPClient.h>
 #include <WiFi.h>
+#include <WiFiClient.h>
 #include <mbedtls/md.h>
 #include <math.h>
 #include <time.h>
@@ -191,6 +192,8 @@ struct FetchResult {
   SensorReading outside = SensorData::invalidReading();
   uint32_t insideAge = 0;
   uint32_t outsideAge = 0;
+  uint32_t sampleDurationMs = 0;
+  bool sampleCached = false;
   int rssi = 0;
 };
 
@@ -201,92 +204,140 @@ FetchResult fetch(const NodeConfig& node, const uint8_t nodeIndex) {
     return result;
   }
 
-  serviceUi();
   IPAddress address;
-  if (!resolveHost(node, nodeIndex, address, true)) {
-    result.state = "name-not-resolved";
-    return result;
-  }
+  bool haveAddress = resolveHost(node, nodeIndex, address, true);
+  uint8_t networkFailures = 0;
+  uint8_t noDataRetries = 0;
+  const uint8_t maxRequests =
+      AppConfig::kNodeHttpAttempts + AppConfig::kNodeNoDataRetries;
 
-  for (uint8_t attempt = 1; attempt <= AppConfig::kNodeHttpAttempts; ++attempt) {
-    const String nonce = randomNonce();
-    String signature;
-    if (!signRequest(node.secret, node.id, nonce, signature)) {
-      result.state = "invalid-secret";
-      return result;
-    }
-
-    HTTPClient http;
-    const String url = String("http://") + address.toString() + kReadingsPath;
-    if (!http.begin(url)) {
-      result.state = "http-init-failed";
-      break;
-    }
-    http.setConnectTimeout(AppConfig::kNodeConnectTimeoutMs);
-    http.setTimeout(AppConfig::kNodeHttpTimeoutMs);
-    http.useHTTP10(true);
-    http.addHeader("X-Node-Id", node.id);
-    http.addHeader("X-Nonce", nonce);
-    http.addHeader("X-Signature", signature);
-
+  for (uint8_t request = 1;
+       request <= maxRequests && networkFailures < AppConfig::kNodeHttpAttempts;
+       ++request) {
     serviceUi();
-    const int status = http.GET();
-    serviceUi();
-    if (status == HTTP_CODE_OK) {
-      JsonDocument json;
-      const DeserializationError parsed = deserializeJson(json, http.getStream());
-      http.end();
-      if (parsed || (json["schema"] | 0) != 2 ||
-          String(json["node_id"] | "") != node.id) {
-        result.state = "invalid-response";
-      } else {
-        result.inside = parseReading(json["inside"], result.insideAge);
-        result.outside = parseReading(json["outside"], result.outsideAge);
-        result.rssi = json["rssi_dbm"] | 0;
-        if (result.inside.valid && result.outside.valid) {
-          result.state = result.inside.fresh && result.outside.fresh
-                             ? "ok"
-                             : "last-good";
-        } else if (result.inside.valid || result.outside.valid) {
-          result.state = "partial";
-        } else {
-          result.state = "sensors-unavailable";
-        }
-        rememberAddress(node, nodeIndex, address);
-        return result;
-      }
+
+    if (!haveAddress) {
+      result.state = "name-not-resolved";
+      ++networkFailures;
     } else {
-      if (status == HTTP_CODE_UNAUTHORIZED || status == HTTP_CODE_FORBIDDEN) {
-        result.state = "authentication-failed";
-        http.end();
-        if (attempt < AppConfig::kNodeHttpAttempts) {
-          IPAddress refreshed;
-          if (resolveHost(node, nodeIndex, refreshed, false) &&
-              refreshed != address) {
-            address = refreshed;
-            cooperativeDelay(150);
-            continue;
-          }
-        }
+      const String nonce = randomNonce();
+      String signature;
+      if (!signRequest(node.secret, node.id, nonce, signature)) {
+        result.state = "invalid-secret";
         return result;
       }
-      result.state = status < 0 ? "network-unreachable"
-                                : String("http-") + status;
-      http.end();
+
+      WiFiClient client;
+      HTTPClient http;
+      const String url = String("http://") + address.toString() + kReadingsPath;
+      if (!http.begin(client, url)) {
+        result.state = "http-init-failed";
+        ++networkFailures;
+      } else {
+        http.setConnectTimeout(AppConfig::kNodeConnectTimeoutMs);
+        http.setTimeout(AppConfig::kNodeHttpTimeoutMs);
+        http.useHTTP10(true);
+        http.addHeader("X-Node-Id", node.id);
+        http.addHeader("X-Nonce", nonce);
+        http.addHeader("X-Signature", signature);
+
+        const int status = http.GET();
+        serviceUi();
+        if (status == HTTP_CODE_OK) {
+          JsonDocument json;
+          const DeserializationError parsed =
+              deserializeJson(json, http.getStream());
+          http.end();
+
+          if (parsed || (json["schema"] | 0) != 2 ||
+              String(json["node_id"] | "") != node.id) {
+            result.state = "invalid-response";
+            ++networkFailures;
+          } else {
+            result.inside = parseReading(json["inside"], result.insideAge);
+            result.outside = parseReading(json["outside"], result.outsideAge);
+            result.rssi = json["rssi_dbm"] | 0;
+            result.sampleDurationMs = json["sample_duration_ms"] | 0U;
+            result.sampleCached = json["sample_cached"] | false;
+
+            if (result.inside.valid && result.outside.valid) {
+              result.state = result.inside.fresh && result.outside.fresh
+                                 ? "ok"
+                                 : "last-good";
+            } else if (result.inside.valid || result.outside.valid) {
+              result.state = "partial";
+            } else {
+              result.state = "sensors-unavailable";
+            }
+
+            rememberAddress(node, nodeIndex, address);
+            if (!result.inside.valid && !result.outside.valid &&
+                noDataRetries < AppConfig::kNodeNoDataRetries) {
+              ++noDataRetries;
+              Serial.printf(
+                  "Sensor node %s returned no DHT data; waiting %ums before "
+                  "one additional on-demand sample request\n",
+                  node.name.c_str(), AppConfig::kNodeNoDataRetryDelayMs);
+              cooperativeDelay(AppConfig::kNodeNoDataRetryDelayMs);
+              continue;
+            }
+
+            Serial.printf(
+                "Sensor node %s replied: sample=%lums cached=%s state=%s "
+                "request=%u/%u\n",
+                node.name.c_str(),
+                static_cast<unsigned long>(result.sampleDurationMs),
+                result.sampleCached ? "yes" : "no", result.state.c_str(),
+                request, maxRequests);
+            return result;
+          }
+        } else {
+          if (status == HTTP_CODE_UNAUTHORIZED ||
+              status == HTTP_CODE_FORBIDDEN) {
+            result.state = "authentication-failed";
+            http.end();
+
+            // A stale cached IP can point to another device after a DHCP
+            // change. Retry authentication only if a fresh lookup gives a
+            // different address; never loop on a genuine secret mismatch.
+            IPAddress refreshed;
+            if (request < maxRequests &&
+                resolveHost(node, nodeIndex, refreshed, false) &&
+                refreshed != address) {
+              address = refreshed;
+              haveAddress = true;
+              cooperativeDelay(150);
+              continue;
+            }
+            return result;
+          }
+
+          result.state = status <= 0 ? "network-unreachable"
+                                     : String("http-") + status;
+          const bool transient =
+              status <= 0 || status == 408 || status == 429 || status >= 500;
+          http.end();
+          if (!transient) return result;
+          ++networkFailures;
+        }
+      }
     }
 
-    Serial.printf("Sensor node %s (%s): attempt %u/%u failed: %s\n",
-                  node.name.c_str(), node.host.c_str(), attempt,
-                  AppConfig::kNodeHttpAttempts, result.state.c_str());
-    if (attempt < AppConfig::kNodeHttpAttempts) {
-      // A DHCP lease or mDNS announcement can change while the station runs.
-      // Try a fresh resolution before the next HTTP attempt, but retain the
-      // last known address as a fallback for transient multicast failures.
+    Serial.printf(
+        "Sensor node %s (%s): request %u/%u failed (%s), network failure "
+        "%u/%u\n",
+        node.name.c_str(), node.host.c_str(), request, maxRequests,
+        result.state.c_str(), networkFailures, AppConfig::kNodeHttpAttempts);
+
+    if (request < maxRequests &&
+        networkFailures < AppConfig::kNodeHttpAttempts) {
       IPAddress refreshed;
-      if (resolveHost(node, nodeIndex, refreshed, false)) address = refreshed;
-      cooperativeDelay(350);
+      haveAddress = resolveHost(node, nodeIndex, refreshed, false);
+      if (haveAddress) address = refreshed;
+      cooperativeDelay(AppConfig::kNodeRetryDelayMs);
     }
   }
+
   return result;
 }
 }  // namespace
